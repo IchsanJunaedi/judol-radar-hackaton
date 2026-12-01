@@ -1,18 +1,31 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import service as auth
 from app.auth.deps import current_user, require_roles
+from app.core.monitoring import get_runtime_monitor
 from app.core.normalize import InvalidTarget
 from app.core.status import SUBMITTER_VISIBLE
-from app.db.models import Candidate, Role, User
+from app.db.models import Candidate, Review, Role, SubmissionBatch, SubmissionItem, User
 from app.db.session import get_db
+from app.discovery import (
+    DiscoveryRunner,
+    ReportParseError,
+    SourceRegistry,
+    build_community_records,
+    get_default_registry,
+    ingest_records,
+    parse_public_report,
+)
 from app.intake import service as intake
 from app.queue import jobs
+from app.review import service as review_svc
+from app.submission import service as sub_svc
 
 router = APIRouter()
 
@@ -109,6 +122,12 @@ class CandidateOut(BaseModel):
     registrable_domain: str
     status: str
     risk_score: float | None
+    version: int = 1
+    needs_investigation: bool = False
+    locked_by_user_id: int | None = None
+    locked_until: datetime | None = None
+    decision_source: str | None = None
+    rejection_reason: str | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -163,17 +182,33 @@ async def import_csv(
 @router.get("/candidates", response_model=list[CandidateOut])
 def list_candidates(
     status: str | None = None,
+    needs_investigation: bool | None = None,
+    search: str | None = None,
+    sort: str = "newest",
     limit: int = 50,
     offset: int = 0,
     db: Session = Depends(get_db),
     user: User = Depends(view_roles),
 ) -> list:
     limit = max(1, min(limit, 500))
-    stmt = select(Candidate).order_by(Candidate.id.desc()).limit(limit).offset(max(0, offset))
+    if sort == "risk_desc":
+        order = (Candidate.risk_score.desc().nullslast(), Candidate.id.desc())
+    elif sort == "risk_asc":
+        order = (Candidate.risk_score.asc().nullslast(), Candidate.id.desc())
+    elif sort == "oldest":
+        order = (Candidate.id.asc(),)
+    else:
+        order = (Candidate.id.desc(),)
+
+    stmt = select(Candidate).order_by(*order).limit(limit).offset(max(0, offset))
     if user.role == Role.SUBMITTER.value:
         stmt = stmt.where(Candidate.status.in_([s.value for s in SUBMITTER_VISIBLE]))
     if status:
         stmt = stmt.where(Candidate.status == status.upper())
+    if needs_investigation is not None:
+        stmt = stmt.where(Candidate.needs_investigation.is_(needs_investigation))
+    if search and search.strip():
+        stmt = stmt.where(Candidate.host.ilike(f"%{search.strip()}%"))
     return list(db.scalars(stmt))
 
 
@@ -201,3 +236,530 @@ def stats(db: Session = Depends(get_db), _: User = Depends(require_roles(Role.RE
 @router.get("/jobs/stats")
 def job_stats(db: Session = Depends(get_db), _: User = Depends(admin_only)) -> dict:
     return jobs.stats(db)
+
+
+# ---------- discovery & community submission ----------
+def get_discovery_registry() -> SourceRegistry:
+    return get_default_registry()
+
+
+class DiscoveryRunIn(BaseModel):
+    source: str = Field(min_length=1, max_length=64)
+    query: str | None = Field(default=None, max_length=256)
+    limit: int | None = Field(default=None, ge=1, le=500)
+
+
+class CommunitySubmitIn(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=100)
+    reporter: str | None = Field(default=None, max_length=80)
+    reference_url: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=300)
+
+
+@router.get("/discovery/sources")
+def list_discovery_sources(
+    registry: SourceRegistry = Depends(get_discovery_registry),
+    _: User = Depends(intake_roles),
+) -> list[dict]:
+    return registry.all_statuses()
+
+
+@router.post("/discovery/run")
+def run_discovery_source(
+    body: DiscoveryRunIn,
+    db: Session = Depends(get_db),
+    registry: SourceRegistry = Depends(get_discovery_registry),
+    actor: User = Depends(intake_roles),
+) -> dict:
+    try:
+        registry.get(body.source)
+    except KeyError as e:
+        raise HTTPException(404, f"unknown discovery source: {body.source}") from e
+    runner = DiscoveryRunner(registry)
+    report = runner.run_source(
+        db, body.source, query=body.query, limit=body.limit, actor=actor
+    )
+    return report.__dict__
+
+
+@router.post("/discovery/import-report")
+async def import_public_report(
+    file: UploadFile = File(...),
+    source_label: str = Form(default="public_report"),
+    raw_ref: str | None = Form(default=None),
+    fmt: str = Form(default="auto"),
+    db: Session = Depends(get_db),
+    actor: User = Depends(intake_roles),
+) -> dict:
+    data = await file.read(intake.get_settings().csv_max_bytes + 1)
+    try:
+        records = parse_public_report(
+            data,
+            source=source_label,
+            filename=file.filename,
+            default_raw_ref=raw_ref,
+            fmt=fmt,
+        )
+    except ReportParseError as e:
+        raise HTTPException(422, str(e)) from e
+    summary = ingest_records(db, records, actor=actor, commit=False)
+    auth.audit(
+        db,
+        actor,
+        "discovery.import_report",
+        "candidate",
+        None,
+        {
+            "file": file.filename,
+            "source_label": source_label,
+            "total": summary.total,
+            "created": summary.created,
+            "duplicates": summary.duplicates,
+            "invalid": summary.invalid,
+        },
+    )
+    db.commit()
+    return summary.__dict__
+
+
+@router.post("/community/submit")
+def submit_community(
+    body: CommunitySubmitIn,
+    db: Session = Depends(get_db),
+    actor: User = Depends(intake_roles),
+) -> dict:
+    records = build_community_records(
+        body.urls,
+        reporter=body.reporter,
+        reference_url=body.reference_url,
+        notes=body.notes,
+    )
+    summary = ingest_records(db, records, actor=actor, commit=False)
+    auth.audit(
+        db,
+        actor,
+        "discovery.community_submit",
+        "candidate",
+        None,
+        {
+            "reporter": body.reporter,
+            "total": summary.total,
+            "created": summary.created,
+            "duplicates": summary.duplicates,
+            "invalid": summary.invalid,
+        },
+    )
+    db.commit()
+    return summary.__dict__
+
+
+# ---------- human verification & evidence viewer (Phase 6) ----------
+class LockIn(BaseModel):
+    force_admin: bool = False
+
+
+class ReviewActionIn(BaseModel):
+    decision: review_svc.ReviewDecision
+    reason: str | None = Field(default=None, max_length=2000)
+    notes: str | None = Field(default=None, max_length=2000)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+def _get_candidate_or_404(db: Session, cid: int) -> Candidate:
+    c = db.get(Candidate, cid)
+    if c is None:
+        raise HTTPException(404, "candidate not found")
+    return c
+
+
+@router.get("/candidates/{cid}/detail")
+def candidate_detail(
+    cid: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> dict:
+    c = _get_candidate_or_404(db, cid)
+    return review_svc.build_candidate_detail(db, c)
+
+
+@router.get("/candidates/{cid}/screenshot")
+def candidate_screenshot(
+    cid: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> FileResponse:
+    _get_candidate_or_404(db, cid)
+    path = review_svc.get_latest_screenshot_path(db, cid)
+    if path is None:
+        raise HTTPException(404, "screenshot not found")
+    return FileResponse(path, media_type="image/png")
+
+
+@router.get("/candidates/{cid}/reviews")
+def candidate_reviews(
+    cid: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> list[dict]:
+    _get_candidate_or_404(db, cid)
+    rows = db.execute(
+        select(Review, User.name)
+        .join(User, User.id == Review.reviewer_user_id)
+        .where(Review.candidate_id == cid)
+        .order_by(Review.created_at.desc())
+    ).all()
+    return [
+        {
+            "id": rev.id,
+            "reviewer_user_id": rev.reviewer_user_id,
+            "reviewer_name": uname,
+            "decision": rev.decision,
+            "decision_source": rev.decision_source,
+            "from_status": rev.from_status,
+            "to_status": rev.to_status,
+            "reason": rev.reason,
+            "notes": rev.notes,
+            "created_at": rev.created_at.isoformat(),
+        }
+        for rev, uname in rows
+    ]
+
+
+@router.post("/candidates/{cid}/lock", response_model=CandidateOut)
+def lock_candidate(
+    cid: int,
+    body: LockIn | None = None,
+    db: Session = Depends(get_db),
+    actor: User = Depends(intake_roles),
+) -> Candidate:
+    c = _get_candidate_or_404(db, cid)
+    try:
+        return review_svc.acquire_lock(
+            db, c, actor, force_admin=bool(body and body.force_admin)
+        )
+    except review_svc.ReviewLockError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.post("/candidates/{cid}/unlock", response_model=CandidateOut)
+def unlock_candidate(
+    cid: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(intake_roles),
+) -> Candidate:
+    c = _get_candidate_or_404(db, cid)
+    try:
+        return review_svc.release_lock(db, c, actor)
+    except review_svc.ReviewLockError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.post("/candidates/{cid}/review")
+def review_candidate(
+    cid: int,
+    body: ReviewActionIn,
+    db: Session = Depends(get_db),
+    actor: User = Depends(intake_roles),
+) -> dict:
+    c = _get_candidate_or_404(db, cid)
+    try:
+        rev = review_svc.submit_review(
+            db,
+            c,
+            actor,
+            decision=body.decision,
+            reason=body.reason,
+            notes=body.notes,
+            expected_version=body.expected_version,
+        )
+    except (review_svc.ReviewLockError, review_svc.ReviewConflictError) as e:
+        raise HTTPException(409, str(e)) from e
+    except review_svc.ReviewValidationError as e:
+        raise HTTPException(422, str(e)) from e
+    return {
+        "review_id": rev.id,
+        "candidate_id": c.id,
+        "decision": rev.decision,
+        "decision_source": rev.decision_source,
+        "from_status": rev.from_status,
+        "to_status": rev.to_status,
+        "reason": rev.reason,
+        "notes": rev.notes,
+        "candidate_version": c.version,
+        "needs_investigation": c.needs_investigation,
+    }
+
+
+@router.get("/metrics")
+def dashboard_metrics(
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> dict:
+    return review_svc.compute_metrics(db)
+
+
+@router.get("/audit")
+def audit_logs(
+    action: str | None = None,
+    entity_type: str | None = None,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> list[dict]:
+    return review_svc.list_audit_logs(
+        db, action=action, entity_type=entity_type, limit=limit
+    )
+
+
+# ---------- submission manager & konfirmasi panitia (Phase 7) ----------
+submitter_roles = require_roles(Role.SUBMITTER)
+
+
+class BatchCreateIn(BaseModel):
+    candidate_ids: list[int] | None = None
+    batch_size: int | None = Field(default=None, ge=1)
+    export_format: sub_svc.ExportFormat = sub_svc.ExportFormat.CSV
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class BatchPendingIn(BaseModel):
+    committee_ref: str | None = Field(default=None, max_length=255)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class CommitteeConfirmIn(BaseModel):
+    outcome: sub_svc.CommitteeOutcome
+    evidence_note: str = Field(min_length=3, max_length=2000)
+    committee_ref: str | None = Field(default=None, max_length=255)
+
+
+def _serialize_batch(b: SubmissionBatch) -> dict:
+    return {
+        "id": b.id,
+        "created_by_user_id": b.created_by_user_id,
+        "status": b.status,
+        "export_format": b.export_format,
+        "item_count": b.item_count,
+        "max_batch_size_used": b.max_batch_size_used,
+        "batch_interval_seconds_used": b.batch_interval_seconds_used,
+        "config_unverified_notice": b.config_unverified_notice,
+        "notes": b.notes,
+        "exported_at": b.exported_at.isoformat() if b.exported_at else None,
+        "submitted_at": b.submitted_at.isoformat() if b.submitted_at else None,
+        "created_at": b.created_at.isoformat() if b.created_at else None,
+    }
+
+
+def _serialize_item(it: SubmissionItem) -> dict:
+    return {
+        "id": it.id,
+        "batch_id": it.batch_id,
+        "candidate_id": it.candidate_id,
+        "host": it.host_snapshot,
+        "url": it.url_snapshot,
+        "item_status": it.item_status,
+        "committee_ref": it.committee_ref,
+        "committee_notes": it.committee_notes,
+        "confirmed_by_user_id": it.confirmed_by_user_id,
+        "confirmed_at": it.confirmed_at.isoformat() if it.confirmed_at else None,
+    }
+
+
+@router.get("/submissions/queue")
+def submission_queue(
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    _: User = Depends(submitter_roles),
+) -> dict:
+    cands = sub_svc.list_submission_queue(db, limit=limit)
+    return {
+        "config": sub_svc.submission_config_info(),
+        "count": len(cands),
+        "candidates": [CandidateOut.model_validate(c).model_dump() for c in cands],
+    }
+
+
+@router.post("/submissions/batches", status_code=201)
+def create_batch(
+    body: BatchCreateIn,
+    db: Session = Depends(get_db),
+    actor: User = Depends(submitter_roles),
+) -> dict:
+    try:
+        batch, items = sub_svc.create_submission_batch(
+            db,
+            actor,
+            candidate_ids=body.candidate_ids,
+            batch_size=body.batch_size,
+            export_format=body.export_format,
+            notes=body.notes,
+        )
+    except sub_svc.SubmissionCooldownError as e:
+        raise HTTPException(
+            429, str(e), headers={"Retry-After": str(int(e.retry_after_seconds) + 1)}
+        ) from e
+    except sub_svc.SubmissionDuplicateError as e:
+        raise HTTPException(409, str(e)) from e
+    except sub_svc.SubmissionPermissionError as e:
+        raise HTTPException(403, str(e)) from e
+    except sub_svc.SubmissionValidationError as e:
+        raise HTTPException(422, str(e)) from e
+    return {
+        "batch": _serialize_batch(batch),
+        "items": [_serialize_item(it) for it in items],
+    }
+
+
+@router.get("/submissions/batches")
+def list_batches(
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    _: User = Depends(submitter_roles),
+) -> list[dict]:
+    capped = max(1, min(limit, 200))
+    rows = list(
+        db.scalars(select(SubmissionBatch).order_by(SubmissionBatch.id.desc()).limit(capped))
+    )
+    return [_serialize_batch(b) for b in rows]
+
+
+@router.get("/submissions/batches/{batch_id}")
+def get_batch_detail(
+    batch_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(submitter_roles),
+) -> dict:
+    batch = db.get(SubmissionBatch, batch_id)
+    if batch is None:
+        raise HTTPException(404, "submission batch not found")
+    items = list(
+        db.scalars(
+            select(SubmissionItem)
+            .where(SubmissionItem.batch_id == batch_id)
+            .order_by(SubmissionItem.id.asc())
+        )
+    )
+    return {"batch": _serialize_batch(batch), "items": [_serialize_item(it) for it in items]}
+
+
+@router.get("/submissions/batches/{batch_id}/export")
+def export_batch(
+    batch_id: int,
+    fmt: sub_svc.ExportFormat | None = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(submitter_roles),
+) -> PlainTextResponse:
+    batch = db.get(SubmissionBatch, batch_id)
+    if batch is None:
+        raise HTTPException(404, "submission batch not found")
+    items = list(
+        db.scalars(
+            select(SubmissionItem)
+            .where(SubmissionItem.batch_id == batch_id)
+            .order_by(SubmissionItem.id.asc())
+        )
+    )
+    content, media_type, filename = sub_svc.render_batch_export(batch, items, fmt=fmt)
+    return PlainTextResponse(
+        content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/submissions/batches/{batch_id}/pending")
+def mark_batch_as_pending(
+    batch_id: int,
+    body: BatchPendingIn | None = None,
+    db: Session = Depends(get_db),
+    actor: User = Depends(submitter_roles),
+) -> dict:
+    batch = db.get(SubmissionBatch, batch_id)
+    if batch is None:
+        raise HTTPException(404, "submission batch not found")
+    items = list(
+        db.scalars(select(SubmissionItem).where(SubmissionItem.batch_id == batch_id))
+    )
+    cids = [it.candidate_id for it in items]
+    cands = (
+        {c.id: c for c in db.scalars(select(Candidate).where(Candidate.id.in_(cids)))}
+        if cids
+        else {}
+    )
+    updated = sub_svc.mark_batch_pending(
+        db,
+        batch,
+        items,
+        cands,
+        actor,
+        committee_ref=body.committee_ref if body else None,
+        notes=body.notes if body else None,
+    )
+    return {"batch_id": batch.id, "updated_items": updated, "batch_status": batch.status}
+
+
+@router.post("/submissions/items/{item_id}/confirm")
+def confirm_committee_outcome(
+    item_id: int,
+    body: CommitteeConfirmIn,
+    db: Session = Depends(get_db),
+    actor: User = Depends(submitter_roles),
+) -> dict:
+    item = db.get(SubmissionItem, item_id)
+    if item is None:
+        raise HTTPException(404, "submission item not found")
+    cand = db.get(Candidate, item.candidate_id)
+    if cand is None:
+        raise HTTPException(404, "candidate not found")
+    try:
+        updated = sub_svc.record_committee_confirmation(
+            db,
+            cand,
+            item,
+            actor,
+            outcome=body.outcome,
+            evidence_note=body.evidence_note,
+            committee_ref=body.committee_ref,
+        )
+    except sub_svc.SubmissionPermissionError as e:
+        raise HTTPException(403, str(e)) from e
+    except sub_svc.SubmissionValidationError as e:
+        raise HTTPException(422, str(e)) from e
+    return {
+        "item": _serialize_item(updated),
+        "candidate_status": cand.status,
+        "decision_source": cand.decision_source,
+        "candidate_version": cand.version,
+    }
+
+
+# ---------- monitoring & dead-letter replay (Phase 8) ----------
+@router.get("/monitoring/runtime")
+def monitoring_runtime(
+    db: Session = Depends(get_db),
+    _: User = Depends(admin_only),
+) -> dict:
+    return {
+        "runtime": get_runtime_monitor().snapshot(),
+        "jobs": jobs.stats(db),
+    }
+
+
+@router.post("/jobs/requeue-failed")
+def requeue_failed_jobs(
+    kind: str | None = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    actor: User = Depends(admin_only),
+) -> dict:
+    requeued = jobs.requeue_failed(db, kind=kind, limit=limit)
+    auth.audit(
+        db,
+        actor,
+        "jobs.requeue_failed",
+        "job",
+        None,
+        {"kind": kind, "requeued": requeued},
+    )
+    db.commit()
+    return {"requeued": requeued}

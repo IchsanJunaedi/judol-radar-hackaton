@@ -9,6 +9,7 @@ from app.workers.runner import (
     RetryPolicy,
     WorkerPool,
     WorkerStats,
+    browser_render_to_fetch_result,
     run_analysis_pipeline,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "RetryableJobError",
     "WorkerPool",
     "WorkerStats",
+    "browser_render_to_fetch_result",
     "run_analysis_pipeline",
 ]

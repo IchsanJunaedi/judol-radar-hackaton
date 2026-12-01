@@ -13,8 +13,9 @@ from app.classify import ClassificationResult, classify_page
 from app.core.config import Settings, get_settings
 from app.crawler.http_crawler import CrawlFetchResult, CrawlFetchStatus, HttpCrawler
 from app.crawler.parser import ParsedPage, parse_html
+from app.crawler.playwright_engine import BrowserRenderResult, PlaywrightEngine
 from app.crawler.redirect import RedirectSummary, analyze_redirects
-from app.crawler.safe_fetch import ResolverFn
+from app.crawler.safe_fetch import RedirectHop, ResolverFn
 from app.db.models import Job, JobStatus, utcnow
 from app.evidence import (
     EvidenceBundle,
@@ -391,13 +392,94 @@ class AnalysisPipelineOutput:
     classification: ClassificationResult
     bundle: EvidenceBundle
     files: RecordedEvidenceFiles | None = None
+    render: BrowserRenderResult | None = None
     notes: list[str] = field(default_factory=list)
+
+    @property
+    def engine(self) -> str:
+        return "playwright" if self.render is not None else "http"
+
+
+def browser_render_to_fetch_result(render: BrowserRenderResult) -> CrawlFetchResult:
+    """Padamkan hasil render Playwright ke bentuk CrawlFetchResult agar hilir pipeline seragam."""
+    hops: list[RedirectHop] = []
+    if render.final_url != render.url:
+        hops.append(
+            RedirectHop(
+                url=render.url,
+                status_code=render.status_code or 0,
+                location=render.final_url,
+                resolved_ip="",
+            )
+        )
+    return CrawlFetchResult(
+        url=render.url,
+        final_url=render.final_url,
+        status_code=render.status_code,
+        fetch_status=render.fetch_status,
+        redirect_chain=hops,
+        resolved_ip=None,
+        attempts=1,
+        elapsed_ms=render.elapsed_ms,
+        error=render.error,
+        fetched_at=render.rendered_at,
+    )
+
+
+_JS_SHELL_MAX_VISIBLE_CHARS = 400
+
+
+def _looks_like_js_shell(fetch: CrawlFetchResult, parsed: ParsedPage) -> bool:
+    """Deteksi halaman yang isinya dibangun JavaScript (markup ada, teks terlihat nyaris kosong).
+
+    Situs judol sering menyembunyikan konten sampai JS jalan; halaman seperti ini perlu render.
+    """
+    if fetch.fetch_status != CrawlFetchStatus.OK or not fetch.body:
+        return False
+    if "<script" not in fetch.text.lower():
+        return False
+    return len(parsed.visible_text.strip()) < _JS_SHELL_MAX_VISIBLE_CHARS
+
+
+def _should_render(
+    fetch: CrawlFetchResult,
+    parsed: ParsedPage,
+    render_decision: str,
+    *,
+    has_playwright: bool,
+) -> bool:
+    """Keputusan apakah perlu render browser: always / never / auto.
+
+    Kepatuhan wajib: bila robots.txt melarang atau SSRF guard menolak, JANGAN render — render
+    bukan jalan pintas untuk melewati robots.txt atau akses internal.
+    """
+    if not has_playwright:
+        return False
+    if fetch.fetch_status in {
+        CrawlFetchStatus.ROBOTS_DISALLOWED,
+        CrawlFetchStatus.SSRF_BLOCKED,
+    }:
+        return False
+    if render_decision == "never":
+        return False
+    if render_decision == "always":
+        return True
+    if render_decision != "auto":
+        return False
+    # auto: render bila HTTP gagal (non-OK yang bisa dipulihkan) atau halaman bergantung JS.
+    return fetch.fetch_status in {
+        CrawlFetchStatus.HTTP_ERROR,
+        CrawlFetchStatus.TOO_LARGE,
+        CrawlFetchStatus.NETWORK_ERROR,
+    } or _looks_like_js_shell(fetch, parsed)
 
 
 def run_analysis_pipeline(
     url: str,
     *,
     http_crawler: HttpCrawler | None = None,
+    playwright_engine: PlaywrightEngine | None = None,
+    render_mode: str | None = None,
     dns_query_fn: DnsQueryFn | None = None,
     asn_query_fn: TxtQueryFn | None = None,
     tls_fetch_fn: TlsFetchFn | None = None,
@@ -408,13 +490,38 @@ def run_analysis_pipeline(
     source_confidence: str | None = None,
     settings: Settings | None = None,
 ) -> AnalysisPipelineOutput:
-    """Pipeline E2E: Crawl -> Parse -> Passive Ads -> Infra -> Classify -> Evidence."""
+    """Pipeline E2E: Crawl (HTTP, opsional render Playwright + screenshot) -> Parse -> Passive Ads
+    -> Infra -> Classify -> Evidence."""
     st = settings or get_settings()
     crawler = http_crawler or HttpCrawler(settings=st, resolver=resolver)
     fetch = crawler.fetch(url)
 
+    notes: list[str] = []
+    render: BrowserRenderResult | None = None
     html_text = fetch.text if fetch.fetch_status == CrawlFetchStatus.OK else ""
     parsed = parse_html(html_text, fetch.final_url)
+
+    mode = (render_mode or st.playwright_render_mode).lower()
+    if _should_render(fetch, parsed, mode, has_playwright=playwright_engine is not None):
+        assert playwright_engine is not None
+        render = playwright_engine.render(
+            fetch.final_url or url,
+            take_screenshot=st.playwright_screenshot_enabled,
+        )
+        if render.fetch_status == CrawlFetchStatus.OK and render.html:
+            # Render sukses: DOM hasil browser (lebih kaya untuk SPA/anti-JS) jadi sumber parse.
+            fetch = browser_render_to_fetch_result(render)
+            fetch.body = render.html.encode("utf-8", errors="replace")
+            fetch.body_size = len(fetch.body)
+            html_text = fetch.text
+            parsed = parse_html(html_text, fetch.final_url)
+        else:
+            reason = render.error or "no html"
+            notes.append(
+                f"render {render.fetch_status.value}: {reason}; memakai respons HTTP"
+            )
+            render = None
+
     redirects = analyze_redirects(
         fetch.url,
         fetch.final_url,
@@ -452,6 +559,7 @@ def run_analysis_pipeline(
         url=fetch.url,
         final_url=fetch.final_url,
         raw_html=html_text,
+        screenshot_path=render.screenshot_path if render is not None else None,
         discovery_source=discovery_source,
         discovery_method=discovery_method,
         redirects=redirects,
@@ -473,4 +581,6 @@ def run_analysis_pipeline(
         classification=cls,
         bundle=bundle,
         files=files,
+        render=render,
+        notes=notes,
     )

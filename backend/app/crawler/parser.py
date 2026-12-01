@@ -1,0 +1,309 @@
+"""Parser HTML pasif: ekstrak metadata, teks terlihat, link, iframe, script, form, dan redirect."""
+
+import re
+from dataclasses import dataclass, field
+from urllib.parse import urljoin, urlsplit
+
+from bs4 import BeautifulSoup, Tag
+
+from app.core.normalize import InvalidTarget, normalize
+
+_META_REFRESH_URL_RE = re.compile(r"url\s*=\s*['\"]?([^'\"\s;>]+)", re.IGNORECASE)
+_JS_REDIRECT_RE = re.compile(
+    r"(?:window\.location(?:\.href)?|location\.href|top\.location(?:\.href)?)\s*=\s*['\"]([^'\"]+)['\"]"
+    r"|(?:window\.)?location\.(?:replace|assign)\(\s*['\"]([^'\"]+)['\"]\s*\)",
+    re.IGNORECASE,
+)
+_AD_HINT_RE = re.compile(
+    r"(?:^|[-_\s])(ad|ads|adv|advert|banner|sponsor|promo|popup|popunder|floating[-_]?ad|slot[-_]?banner)(?:$|[-_\s0-9])",
+    re.IGNORECASE,
+)
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+@dataclass(frozen=True)
+class ExtractedLink:
+    url: str
+    text: str
+    rel: tuple[str, ...] = ()
+    is_external: bool = False
+    host: str | None = None
+    registrable_domain: str | None = None
+    in_ad_container: bool = False
+    has_image_child: bool = False
+    image_src: str | None = None
+    image_alt: str | None = None
+    image_width: int | None = None
+    image_height: int | None = None
+
+
+@dataclass(frozen=True)
+class ExtractedIframe:
+    src: str
+    width: int | None = None
+    height: int | None = None
+    sandbox: str | None = None
+    title: str | None = None
+    is_external: bool = False
+    host: str | None = None
+    registrable_domain: str | None = None
+    in_ad_container: bool = False
+
+
+@dataclass(frozen=True)
+class ExtractedScript:
+    src: str
+    is_external: bool = False
+    host: str | None = None
+    registrable_domain: str | None = None
+
+
+@dataclass(frozen=True)
+class ExtractedForm:
+    action: str
+    method: str
+    input_names: tuple[str, ...] = ()
+    input_types: tuple[str, ...] = ()
+
+
+@dataclass
+class ParsedPage:
+    base_url: str
+    base_host: str | None
+    base_registrable_domain: str | None
+    title: str = ""
+    meta_description: str = ""
+    canonical_url: str | None = None
+    visible_text: str = ""
+    links: list[ExtractedLink] = field(default_factory=list)
+    iframes: list[ExtractedIframe] = field(default_factory=list)
+    scripts: list[ExtractedScript] = field(default_factory=list)
+    forms: list[ExtractedForm] = field(default_factory=list)
+    meta_refresh_url: str | None = None
+    js_redirect_urls: list[str] = field(default_factory=list)
+
+
+def _safe_host_and_reg(url: str) -> tuple[str | None, str | None]:
+    try:
+        n = normalize(url)
+        return n.host, n.registrable_domain
+    except InvalidTarget:
+        return None, None
+
+
+def _parse_int_attr(value: object) -> int | None:
+    if value is None:
+        return None
+    s = str(value).strip().lower().removesuffix("px")
+    try:
+        n = int(s)
+        return n if n > 0 else None
+    except ValueError:
+        return None
+
+
+def _has_ad_ancestor(tag: Tag, max_depth: int = 4) -> bool:
+    cur: Tag | None = tag
+    for _ in range(max_depth):
+        if cur is None or not isinstance(cur, Tag):
+            break
+        classes = cur.get("class") or []
+        cls_str = " ".join(classes) if isinstance(classes, list) else str(classes)
+        ident = str(cur.get("id") or "")
+        role_hint = f"{cls_str} {ident}"
+        if role_hint.strip() and _AD_HINT_RE.search(role_hint):
+            return True
+        cur = cur.parent if isinstance(cur.parent, Tag) else None
+    return False
+
+
+def _resolve_http_url(base_url: str, raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    if not cleaned or cleaned.startswith(("#", "javascript:", "mailto:", "tel:", "data:")):
+        return None
+    joined = urljoin(base_url, cleaned)
+    scheme = urlsplit(joined).scheme.lower()
+    return joined if scheme in ("http", "https") else None
+
+
+def parse_html(html: str, base_url: str, *, max_text_chars: int = 20_000) -> ParsedPage:
+    """Parse HTML secara pasif (tanpa eksekusi JS) untuk konten, link, iframe, dan redirect."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    base_host, base_reg = _safe_host_and_reg(base_url)
+
+    # Hormati <base href="..."> bila ada dan valid http/https
+    effective_base = base_url
+    base_tag = soup.find("base", href=True)
+    if isinstance(base_tag, Tag):
+        resolved_base = _resolve_http_url(base_url, str(base_tag.get("href") or ""))
+        if resolved_base:
+            effective_base = resolved_base
+
+    title = _WHITESPACE_RE.sub(" ", (soup.title.string or "")).strip() if soup.title else ""
+
+    meta_desc = ""
+    meta_refresh_url: str | None = None
+    for meta in soup.find_all("meta"):
+        if not isinstance(meta, Tag):
+            continue
+        name = str(meta.get("name") or "").strip().lower()
+        http_equiv = str(meta.get("http-equiv") or "").strip().lower()
+        content = str(meta.get("content") or "").strip()
+        if name == "description" and content and not meta_desc:
+            meta_desc = _WHITESPACE_RE.sub(" ", content)[:500]
+        if http_equiv == "refresh" and content and meta_refresh_url is None:
+            m = _META_REFRESH_URL_RE.search(content)
+            if m:
+                meta_refresh_url = _resolve_http_url(effective_base, m.group(1))
+
+    canonical_url: str | None = None
+    for link_tag in soup.find_all("link", href=True):
+        if not isinstance(link_tag, Tag):
+            continue
+        rels = [str(r).lower() for r in (link_tag.get("rel") or [])]
+        if "canonical" in rels:
+            canonical_url = _resolve_http_url(effective_base, str(link_tag.get("href") or ""))
+            break
+
+    # Ekstrak script eksternal + deteksi hint JS redirect pada inline script (pasif)
+    scripts: list[ExtractedScript] = []
+    seen_scripts: set[str] = set()
+    js_redirects: list[str] = []
+    for script in soup.find_all("script"):
+        if not isinstance(script, Tag):
+            continue
+        src = _resolve_http_url(effective_base, str(script.get("src") or ""))
+        if src:
+            if src not in seen_scripts:
+                seen_scripts.add(src)
+                h, reg = _safe_host_and_reg(src)
+                scripts.append(
+                    ExtractedScript(
+                        src=src,
+                        is_external=bool(reg and base_reg and reg != base_reg),
+                        host=h,
+                        registrable_domain=reg,
+                    )
+                )
+        else:
+            body_js = script.string or script.get_text() or ""
+            for match in _JS_REDIRECT_RE.finditer(body_js):
+                raw_target = match.group(1) or match.group(2)
+                resolved = _resolve_http_url(effective_base, raw_target)
+                if resolved and resolved not in js_redirects:
+                    js_redirects.append(resolved)
+
+    # Ekstrak iframe
+    iframes: list[ExtractedIframe] = []
+    for frame in soup.find_all("iframe"):
+        if not isinstance(frame, Tag):
+            continue
+        src = _resolve_http_url(effective_base, str(frame.get("src") or ""))
+        if not src:
+            continue
+        h, reg = _safe_host_and_reg(src)
+        sandbox_attr = frame.get("sandbox")
+        sandbox = (
+            " ".join(sandbox_attr)
+            if isinstance(sandbox_attr, list)
+            else (str(sandbox_attr) if sandbox_attr is not None else None)
+        )
+        iframes.append(
+            ExtractedIframe(
+                src=src,
+                width=_parse_int_attr(frame.get("width")),
+                height=_parse_int_attr(frame.get("height")),
+                sandbox=sandbox,
+                title=str(frame.get("title")).strip()[:200] if frame.get("title") else None,
+                is_external=bool(reg and base_reg and reg != base_reg),
+                host=h,
+                registrable_domain=reg,
+                in_ad_container=_has_ad_ancestor(frame),
+            )
+        )
+
+    # Ekstrak anchor links (termasuk banner <a><img></a> untuk ad intel pasif)
+    links: list[ExtractedLink] = []
+    for a in soup.find_all("a", href=True):
+        if not isinstance(a, Tag):
+            continue
+        href = _resolve_http_url(effective_base, str(a.get("href") or ""))
+        if not href:
+            continue
+        h, reg = _safe_host_and_reg(href)
+        rels = tuple(str(r).lower() for r in (a.get("rel") or []))
+        img = a.find("img")
+        img_src = (
+            _resolve_http_url(effective_base, str(img.get("src") or ""))
+            if isinstance(img, Tag)
+            else None
+        )
+        img_alt = str(img.get("alt") or "").strip()[:200] if isinstance(img, Tag) else None
+        img_w = _parse_int_attr(img.get("width")) if isinstance(img, Tag) else None
+        img_h = _parse_int_attr(img.get("height")) if isinstance(img, Tag) else None
+        links.append(
+            ExtractedLink(
+                url=href,
+                text=_WHITESPACE_RE.sub(" ", a.get_text(" ", strip=True))[:300],
+                rel=rels,
+                is_external=bool(reg and base_reg and reg != base_reg),
+                host=h,
+                registrable_domain=reg,
+                in_ad_container=_has_ad_ancestor(a),
+                has_image_child=isinstance(img, Tag),
+                image_src=img_src,
+                image_alt=img_alt or None,
+                image_width=img_w,
+                image_height=img_h,
+            )
+        )
+
+    # Ekstrak form
+    forms: list[ExtractedForm] = []
+    for form in soup.find_all("form"):
+        if not isinstance(form, Tag):
+            continue
+        raw_action = str(form.get("action") or "")
+        action = _resolve_http_url(effective_base, raw_action) or effective_base
+        method = str(form.get("method") or "get").strip().upper()
+        names: list[str] = []
+        types: list[str] = []
+        for inp in form.find_all(["input", "select", "textarea"]):
+            if not isinstance(inp, Tag):
+                continue
+            if inp.get("name"):
+                names.append(str(inp.get("name"))[:80])
+            t = str(inp.get("type") or inp.name).lower()[:40]
+            if t not in types:
+                types.append(t)
+        forms.append(
+            ExtractedForm(
+                action=action,
+                method=method,
+                input_names=tuple(names[:30]),
+                input_types=tuple(types[:20]),
+            )
+        )
+
+    # Bersihkan tag non-konten sebelum ekstrak teks terlihat
+    for noise in soup(["script", "style", "noscript", "svg"]):
+        noise.decompose()
+    visible_text = _WHITESPACE_RE.sub(" ", soup.get_text(" ", strip=True)).strip()[:max_text_chars]
+
+    return ParsedPage(
+        base_url=effective_base,
+        base_host=base_host,
+        base_registrable_domain=base_reg,
+        title=title[:300],
+        meta_description=meta_desc,
+        canonical_url=canonical_url,
+        visible_text=visible_text,
+        links=links,
+        iframes=iframes,
+        scripts=scripts,
+        forms=forms,
+        meta_refresh_url=meta_refresh_url,
+        js_redirect_urls=js_redirects,
+    )

@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JUDOL RADAR — Human Verification Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1120; --panel: #111827; --card: #1f2937; --border: #374151;
+      --text: #f3f4f6; --muted: #9ca3af; --accent: #38bdf8;
+      --high: #f87171; --med: #fbbf24; --low: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--border); }
+    header h1 { margin: 0; font-size: 18px; letter-spacing: 0.4px; }
+    .subtitle { color: var(--muted); font-size: 12px; }
+    .auth-bar { display: flex; gap: 8px; align-items: center; }
+    input, select, textarea, button {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 7px 10px; font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: #0284c7; border-color: #0284c7; }
+    button.approve { background: #059669; border-color: #059669; }
+    button.reject { background: #dc2626; border-color: #dc2626; }
+    button.warn { background: #d97706; border-color: #d97706; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .notice { background: #1e293b; border-left: 3px solid var(--accent); padding: 8px 14px; font-size: 12px; color: #cbd5e1; margin: 12px 20px 0; border-radius: 4px; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; padding: 14px 20px; }
+    .metric-card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .metric-card .label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .metric-card .value { font-size: 20px; font-weight: 700; margin-top: 4px; }
+    .tabs { display: flex; gap: 8px; padding: 0 20px 10px; }
+    .tabs button.active { border-color: var(--accent); color: var(--accent); }
+    .workspace { display: grid; grid-template-columns: 420px 1fr; gap: 14px; padding: 0 20px 24px; }
+    @media (max-width: 960px) { .workspace { grid-template-columns: 1fr; } }
+    .pane { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; min-height: 520px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .cand-list { display: flex; flex-direction: column; gap: 8px; max-height: 620px; overflow-y: auto; }
+    .cand-item { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 10px; cursor: pointer; }
+    .cand-item.selected { border-color: var(--accent); }
+    .cand-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .host { font-weight: 700; word-break: break-all; }
+    .badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: #334155; }
+    .badge.high { background: rgba(248,113,113,0.2); color: var(--high); }
+    .badge.med { background: rgba(251,191,36,0.2); color: var(--med); }
+    .badge.low { background: rgba(52,211,153,0.2); color: var(--low); }
+    .meta-row { font-size: 11px; color: var(--muted); margin-top: 5px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .section { margin-bottom: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+    .section:first-child { border-top: none; padding-top: 0; }
+    .section h3 { margin: 0 0 8px; font-size: 13px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.4px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+    pre { background: #0f172a; border: 1px solid var(--border); padding: 8px; border-radius: 6px; overflow-x: auto; font-size: 12px; max-height: 220px; }
+    img.screenshot { max-width: 100%; border: 1px solid var(--border); border-radius: 6px; }
+    ul.reasons { margin: 0; padding-left: 18px; font-size: 13px; }
+    .hidden { display: none; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>JUDOL RADAR — Human Verification</h1>
+      <div class="subtitle">Verifikasi manual kandidat domain diduga perjudian online</div>
+    </div>
+    <div class="auth-bar">
+      <input id="tokenInput" type="password" placeholder="Bearer token (jr_...)" size="28" />
+      <button id="connectBtn" class="primary">Muat Data</button>
+      <span id="userBadge" class="badge">Belum login</span>
+    </div>
+  </header>
+
+  <div class="notice">
+    <strong>Prinsip Domain:</strong> Risk score hanya prioritas investigasi, bukan bukti. Kesamaan infrastruktur adalah petunjuk investigasi, bukan kesimpulan. Aksi <em>Approve</em> hanya mengubah status ke <code>REVIEWED</code> (persetujuan internal); <code>ACCEPTED</code> hanya dicatat setelah konfirmasi resmi panitia.
+  </div>
+
+  <section id="metricsBar" class="metrics" aria-label="Ringkasan Metrik"></section>
+
+  <div class="tabs">
+    <button id="tabQueue" class="active">Antrean Verifikasi</button>
+    <button id="tabAudit">Audit Log</button>
+  </div>
+
+  <main id="queueView" class="workspace">
+    <section class="pane">
+      <div class="filters">
+        <input id="searchInput" type="text" placeholder="Cari host kandidat..." />
+        <select id="statusFilter">
+          <option value="">Semua Status</option>
+          <option value="EVIDENCE_READY">EVIDENCE_READY</option>
+          <option value="DISCOVERED">DISCOVERED</option>
+          <option value="ANALYZED">ANALYZED</option>
+          <option value="REVIEWED">REVIEWED (Approved Internal)</option>
+          <option value="REJECTED">REJECTED</option>
+          <option value="SUBMITTED">SUBMITTED</option>
+          <option value="PENDING">PENDING</option>
+          <option value="ACCEPTED">ACCEPTED (Panitia)</option>
+        </select>
+        <select id="sortSelect">
+          <option value="risk_desc">Urut: Risk Tertinggi</option>
+          <option value="newest">Urut: Terbaru</option>
+          <option value="oldest">Urut: Terlama</option>
+        </select>
+        <label style="font-size:12px;display:flex;align-items:center;gap:4px;">
+          <input id="invOnly" type="checkbox" /> Investigasi saja
+        </label>
+        <button id="refreshBtn">Segarkan</button>
+      </div>
+      <div id="candidateList" class="cand-list">
+        <div class="subtitle">Masukkan token reviewer/admin lalu klik Muat Data.</div>
+      </div>
+    </section>
+
+    <section class="pane" id="detailPane">
+      <div class="subtitle">Pilih kandidat dari daftar untuk melihat evidence, relasi infrastruktur, dan melakukan aksi verifikasi.</div>
+    </section>
+  </main>
+
+  <section id="auditView" class="pane hidden" style="margin: 0 20px 24px;">
+    <h3>Audit Log Terbaru</h3>
+    <div id="auditTableWrap" class="subtitle">Memuat...</div>
+  </section>
+
+  <script>
+    const state = { token: sessionStorage.getItem("jr_token") || "", selectedId: null, detail: null };
+    const $ = (id) => document.getElementById(id);
+
+    if (state.token) { $("tokenInput").value = state.token; }
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
+    }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (state.token) headers["Authorization"] = "Bearer " + state.token;
+      if (opts.body && !(opts.body instanceof FormData)) headers["Content-Type"] = "application/json";
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+      if (!res.ok) throw new Error((data && data.detail) || ("HTTP " + res.status));
+      return data;
+    }
+
+    function riskClass(score) {
+      if (score == null) return "low";
+      if (score >= 70) return "high";
+      if (score >= 35) return "med";
+      return "low";
+    }
+
+    function renderMetrics(m) {
+      const cards = [
+        ["Total Discovered", m.total_discovered],
+        ["Kandidat Unik", m.unique_candidates],
+        ["Menunggu Review", m.awaiting_review],
+        ["Perlu Investigasi", m.needs_investigation],
+        ["Approved Internal", m.approved_internal],
+        ["Ditolak (Reviewer)", m.rejected_reviewer],
+        ["Accepted (Panitia)", m.accepted_committee],
+        ["Dup Internal", ((m.internal_duplicate_rate || 0) * 100).toFixed(1) + "%"],
+      ];
+      if (m.official_results_available && m.acceptance_rate !== null) {
+        cards.push(["Acceptance Rate (Resmi)", (m.acceptance_rate * 100).toFixed(1) + "%"]);
+      }
+      $("metricsBar").innerHTML = cards.map(([k, v]) =>
+        `<div class="metric-card"><div class="label">${esc(k)}</div><div class="value">${esc(v)}</div></div>`
+      ).join("");
+    }
+
+    async function loadAll() {
+      state.token = $("tokenInput").value.trim();
+      if (state.token) sessionStorage.setItem("jr_token", state.token);
+      try {
+        const me = await api("/api/users/me");
+        $("userBadge").textContent = `${me.name} (${me.role})`;
+        const metrics = await api("/api/metrics");
+        renderMetrics(metrics);
+        await loadCandidates();
+      } catch (e) {
+        $("userBadge").textContent = "Error: " + e.message;
+      }
+    }
+
+    async function loadCandidates() {
+      const params = new URLSearchParams();
+      params.set("sort", $("sortSelect").value);
+      if ($("statusFilter").value) params.set("status", $("statusFilter").value);
+      if ($("searchInput").value.trim()) params.set("search", $("searchInput").value.trim());
+      if ($("invOnly").checked) params.set("needs_investigation", "true");
+      const list = await api("/api/candidates?" + params.toString());
+      if (!list.length) {
+        $("candidateList").innerHTML = '<div class="subtitle">Tidak ada kandidat sesuai filter.</div>';
+        return;
+      }
+      $("candidateList").innerHTML = list.map((c) => `
+        <div class="cand-item ${state.selectedId === c.id ? "selected" : ""}" data-id="${c.id}">
+          <div class="cand-head">
+            <span class="host">${esc(c.host)}</span>
+            <span class="badge ${riskClass(c.risk_score)}">Risk: ${c.risk_score ?? "-"}</span>
+          </div>
+          <div class="meta-row">
+            <span class="badge">${esc(c.status)}</span>
+            ${c.needs_investigation ? '<span class="badge med">INVESTIGATE</span>' : ""}
+            ${c.locked_by_user_id ? '<span class="badge">LOCKED</span>' : ""}
+            <span>v${c.version}</span>
+          </div>
+        </div>
+      `).join("");
+      document.querySelectorAll(".cand-item").forEach((el) => {
+        el.addEventListener("click", () => loadDetail(Number(el.dataset.id)));
+      });
+    }
+
+    async function loadDetail(cid) {
+      state.selectedId = cid;
+      const d = await api(`/api/candidates/${cid}/detail`);
+      state.detail = d;
+      const c = d.candidate;
+      const clsEv = (d.evidence || []).find((e) => e.kind === "classification");
+      const reasons = (clsEv && clsEv.payload_json && clsEv.payload_json.reasons) || (d.latest_bundle && d.latest_bundle.reasons) || [];
+      const textSnippet = (d.latest_bundle && d.latest_bundle.extracted_text) || "";
+      const infraEv = (d.evidence || []).find((e) => e.kind === "infra_intel");
+      const adEv = (d.evidence || []).find((e) => e.kind === "ad_analysis");
+
+      $("detailPane").innerHTML = `
+        <div class="section">
+          <div class="cand-head">
+            <div>
+              <h2 style="margin:0;">${esc(c.host)}</h2>
+              <div class="subtitle">${esc(c.first_url)} · Status: <strong>${esc(c.status)}</strong> · v${c.version}</div>
+            </div>
+            <span class="badge ${riskClass(c.risk_score)}">Risk Score: ${c.risk_score ?? "-"}</span>
+          </div>
+          <div class="actions">
+            <button id="btnLock">Lock Kandidat</button>
+            <button id="btnUnlock">Unlock</button>
+            <button id="btnApprove" class="approve">Approve (&rarr; REVIEWED)</button>
+            <button id="btnInvestigate" class="warn">Investigate</button>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;">
+            <textarea id="reasonInput" rows="2" style="flex:1;min-width:220px;" placeholder="Alasan penolakan (wajib untuk Reject) atau catatan investigasi..."></textarea>
+            <button id="btnReject" class="reject">Reject (+Alasan)</button>
+          </div>
+          <div id="actionMsg" class="subtitle" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="section">
+          <h3>Alasan Skor &amp; Indikator (Prioritas Investigasi)</h3>
+          <ul class="reasons">${reasons.length ? reasons.map((r) => `<li>${esc(r)}</li>`).join("") : "<li>Belum ada evidence klasifikasi.</li>"}</ul>
+        </div>
+
+        ${d.screenshot_url ? `<div class="section"><h3>Screenshot</h3><img class="screenshot" id="shotImg" alt="Screenshot kandidat" /></div>` : ""}
+
+        <div class="section">
+          <h3>Teks Ekstraksi &amp; Redirect</h3>
+          <pre>${esc(textSnippet.slice(0, 1500) || "(Belum ada teks)")}</pre>
+        </div>
+
+        <div class="section">
+          <h3>Provenance Sumber (${d.observations.length})</h3>
+          <table><thead><tr><th>Source</th><th>Method</th><th>Status</th><th>Raw Ref</th></tr></thead><tbody>
+            ${d.observations.map((o) => `<tr><td>${esc(o.source)}</td><td>${esc(o.method)}</td><td>${esc(o.fetch_status)}</td><td>${esc(o.raw_ref || "-")}</td></tr>`).join("")}
+          </tbody></table>
+        </div>
+
+        <div class="section">
+          <h3>Relasi Infrastruktur (${d.infra_relations.length})</h3>
+          <div class="subtitle" style="margin-bottom:6px;">${esc(d.infra_disclaimer)}</div>
+          <pre>${esc(JSON.stringify({ relations: d.infra_relations, intel: infraEv ? infraEv.payload_json : null, ads: adEv ? adEv.payload_json : null }, null, 2))}</pre>
+        </div>
+
+        <div class="section">
+          <h3>Riwayat Review (${d.reviews.length})</h3>
+          <table><thead><tr><th>Waktu</th><th>Reviewer</th><th>Keputusan</th><th>Transisi</th><th>Alasan/Catatan</th></tr></thead><tbody>
+            ${d.reviews.map((r) => `<tr><td>${esc(r.created_at)}</td><td>${esc(r.reviewer_name)}</td><td>${esc(r.decision)}</td><td>${esc(r.from_status)} &rarr; ${esc(r.to_status)}</td><td>${esc(r.reason || r.notes || "-")}</td></tr>`).join("") || '<tr><td colspan="5">Belum ada riwayat review.</td></tr>'}
+          </tbody></table>
+        </div>
+      `;
+
+      if (d.screenshot_url && state.token) {
+        fetch(d.screenshot_url, { headers: { Authorization: "Bearer " + state.token } })
+          .then((r) => r.ok ? r.blob() : null)
+          .then((blob) => { if (blob && $("shotImg")) $("shotImg").src = URL.createObjectURL(blob); });
+      }
+
+      $("btnLock").onclick = () => runAction(`/api/candidates/${cid}/lock`, {});
+      $("btnUnlock").onclick = () => runAction(`/api/candidates/${cid}/unlock`, {});
+      $("btnApprove").onclick = () => runAction(`/api/candidates/${cid}/review`, {
+        decision: "approve", notes: $("reasonInput").value.trim() || null, expected_version: c.version
+      });
+      $("btnInvestigate").onclick = () => runAction(`/api/candidates/${cid}/review`, {
+        decision: "investigate", notes: $("reasonInput").value.trim() || "Perlu investigasi lanjutan", expected_version: c.version
+      });
+      $("btnReject").onclick = () => runAction(`/api/candidates/${cid}/review`, {
+        decision: "reject", reason: $("reasonInput").value.trim(), expected_version: c.version
+      });
+    }
+
+    async function runAction(url, payload) {
+      try {
+        await api(url, { method: "POST", body: JSON.stringify(payload) });
+        $("actionMsg").textContent = "Aksi berhasil dicatat.";
+        await loadAll();
+        if (state.selectedId) await loadDetail(state.selectedId);
+      } catch (e) {
+        $("actionMsg").textContent = "Gagal: " + e.message;
+      }
+    }
+
+    async function loadAudit() {
+      const rows = await api("/api/audit?limit=100");
+      $("auditTableWrap").innerHTML = `<table><thead><tr><th>Waktu</th><th>Actor ID</th><th>Aksi</th><th>Entitas</th><th>Detail</th></tr></thead><tbody>
+        ${rows.map((a) => `<tr><td>${esc(a.ts)}</td><td>${esc(a.actor_user_id ?? "-")}</td><td>${esc(a.action)}</td><td>${esc(a.entity_type)}:${esc(a.entity_id ?? "-")}</td><td><pre style="margin:0;max-height:80px;">${esc(JSON.stringify(a.detail || {}))}</pre></td></tr>`).join("")}
+      </tbody></table>`;
+    }
+
+    $("connectBtn").onclick = loadAll;
+    $("refreshBtn").onclick = loadCandidates;
+    $("statusFilter").onchange = loadCandidates;
+    $("sortSelect").onchange = loadCandidates;
+    $("invOnly").onchange = loadCandidates;
+    $("tabQueue").onclick = () => {
+      $("tabQueue").classList.add("active"); $("tabAudit").classList.remove("active");
+      $("queueView").classList.remove("hidden"); $("auditView").classList.add("hidden");
+    };
+    $("tabAudit").onclick = async () => {
+      $("tabAudit").classList.add("active"); $("tabQueue").classList.remove("active");
+      $("auditView").classList.remove("hidden"); $("queueView").classList.add("hidden");
+      if (state.token) await loadAudit();
+    };
+  </script>
+</body>
+</html>

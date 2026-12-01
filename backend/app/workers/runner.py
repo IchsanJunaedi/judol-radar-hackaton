@@ -27,6 +27,7 @@ from app.infra.asn_collector import AsnReport, TxtQueryFn, collect_asn
 from app.infra.dns_collector import DnsQueryFn, DnsReport, collect_dns
 from app.infra.graph import InfraEdgeRecord, InfraProfile, edges_from_profile
 from app.infra.tls_collector import TlsFetchFn, TlsReport, collect_tls
+from app.providers import ProviderFingerprintReport, analyze_provider_fingerprints
 from app.queue import jobs as pg_jobs
 
 
@@ -224,9 +225,7 @@ class WorkerStats:
         self._latencies_ms: deque[float] = deque(maxlen=2000)
         self.errors_by_kind: dict[str, int] = {}
 
-    def record(
-        self, kind: str, outcome: str, elapsed_ms: float
-    ) -> None:
+    def record(self, kind: str, outcome: str, elapsed_ms: float) -> None:
         with self._lock:
             self.processed += 1
             self._latencies_ms.append(elapsed_ms)
@@ -299,9 +298,7 @@ class WorkerPool:
         try:
             handler(job.payload)
         except PermanentJobError as e:
-            self._backend.fail(
-                job.id, worker_id, str(e), retry_delay_seconds=0, permanent=True
-            )
+            self._backend.fail(job.id, worker_id, str(e), retry_delay_seconds=0, permanent=True)
             self.stats.record(job.kind, "fail", (time.monotonic() - started) * 1000)
             return True
         except Exception as e:
@@ -391,6 +388,7 @@ class AnalysisPipelineOutput:
     infra_edges: list[InfraEdgeRecord]
     classification: ClassificationResult
     bundle: EvidenceBundle
+    providers: ProviderFingerprintReport | None = None
     files: RecordedEvidenceFiles | None = None
     render: BrowserRenderResult | None = None
     notes: list[str] = field(default_factory=list)
@@ -517,9 +515,7 @@ def run_analysis_pipeline(
             parsed = parse_html(html_text, fetch.final_url)
         else:
             reason = render.error or "no html"
-            notes.append(
-                f"render {render.fetch_status.value}: {reason}; memakai respons HTTP"
-            )
+            notes.append(f"render {render.fetch_status.value}: {reason}; memakai respons HTTP")
             render = None
 
     redirects = analyze_redirects(
@@ -547,10 +543,12 @@ def run_analysis_pipeline(
     )
     edges = edges_from_profile(profile)
 
+    providers = analyze_provider_fingerprints(parsed, raw_html=html_text, ad_report=ads)
     cls = classify_page(
         parsed,
         redirects=redirects,
         ad_report=ads,
+        provider_report=providers,
         source_confidence=source_confidence,
     )
     bundle = build_evidence_bundle(
@@ -564,6 +562,7 @@ def run_analysis_pipeline(
         discovery_method=discovery_method,
         redirects=redirects,
         ad_report=ads,
+        provider_report=providers,
         dns=dns_rep,
         asns=asn_reps,
         tls=tls_rep,
@@ -580,6 +579,7 @@ def run_analysis_pipeline(
         infra_edges=edges,
         classification=cls,
         bundle=bundle,
+        providers=providers,
         files=files,
         render=render,
         notes=notes,

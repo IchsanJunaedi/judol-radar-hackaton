@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     abuse_ch_auth_key: SecretStr = SecretStr("")
     virustotal_api_key: SecretStr = SecretStr("")
     brave_search_api_key: SecretStr = SecretStr("")
+    searxng_base_url: str = ""
     google_cse_api_key: SecretStr = SecretStr("")
     google_cse_cx: str = ""
 

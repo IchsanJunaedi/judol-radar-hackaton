@@ -14,6 +14,7 @@ from app.classify.rules import SignalHit, evaluate_positive_signals
 from app.crawler.parser import ParsedPage
 from app.crawler.redirect import RedirectSummary
 from app.discovery.base import ConfidenceLevel
+from app.providers.analyzer import ProviderFingerprintReport
 
 RISK_SCORE_DISCLAIMER = (
     "Risk score hanya untuk prioritas investigasi reviewer, bukan bukti atau keputusan akhir."
@@ -25,6 +26,7 @@ _CATEGORY_CAPS: dict[str, float] = {
     "transactional_ops": 30.0,
     "domain_url": 12.0,
     "page_structure": 28.0,
+    "provider_fingerprint": 25.0,
 }
 
 
@@ -56,10 +58,33 @@ def classify_page(
     *,
     redirects: RedirectSummary | None = None,
     ad_report: AdAnalysisReport | None = None,
+    provider_report: ProviderFingerprintReport | None = None,
     source_confidence: str | None = None,
 ) -> ClassificationResult:
     """Hitung risk score (0..100) + alasan terstruktur untuk prioritas review manusia."""
     pos_hits = evaluate_positive_signals(parsed, redirects)
+    if provider_report is not None and provider_report.matches:
+        for pm in provider_report.matches:
+            if pm.technical_hits:
+                pos_hits.append(
+                    SignalHit(
+                        category="provider_fingerprint",
+                        code="provider_technical_asset",
+                        weight=25.0,
+                        description=f"Indikator teknis provider {pm.provider_name}",
+                        evidence=", ".join(pm.technical_hits[:3]),
+                    )
+                )
+            elif pm.content_hits:
+                pos_hits.append(
+                    SignalHit(
+                        category="provider_fingerprint",
+                        code="provider_content_mention",
+                        weight=8.0,
+                        description=f"Penyebutan game/provider {pm.provider_name}",
+                        evidence=", ".join(pm.content_hits[:3]),
+                    )
+                )
     fp_hits = detect_false_positives(parsed, ad_report)
 
     cat_totals: dict[str, float] = {}

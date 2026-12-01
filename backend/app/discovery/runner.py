@@ -17,6 +17,8 @@ from app.discovery.sources import (
     CrtShSource,
     GoogleCseSource,
     OtxSource,
+    ProviderDiscoverySource,
+    SearxngSource,
     UrlhausSource,
 )
 from app.intake import service as intake
@@ -33,6 +35,8 @@ def build_default_registry(
     reg.register(CrtShSource(settings=st, client=client))
     reg.register(OtxSource(settings=st, client=client))
     reg.register(UrlhausSource(settings=st, client=client))
+    reg.register(SearxngSource(settings=st, client=client))
+    reg.register(ProviderDiscoverySource(settings=st, client=client))
     reg.register(BraveSearchSource(settings=st, client=client))
     reg.register(GoogleCseSource(settings=st, client=client))
     return reg

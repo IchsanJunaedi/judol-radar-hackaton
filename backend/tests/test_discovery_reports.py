@@ -244,6 +244,8 @@ def test_discovery_api_routes_unit_with_mocked_deps(monkeypatch):
             "crtsh",
             "otx",
             "urlhaus",
+            "searxng",
+            "provider_discovery",
             "brave_search",
             "google_cse",
         }

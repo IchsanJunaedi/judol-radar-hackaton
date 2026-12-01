@@ -7,6 +7,7 @@ import sys
 
 from app.auth.service import AuthError, create_user
 from app.core.config import get_settings
+from app.crawler.playwright_engine import PlaywrightEngine
 from app.db.models import Candidate, Role
 from app.db.session import get_session_factory
 from app.evidence import EvidenceRecorder
@@ -17,8 +18,13 @@ from app.workers import PermanentJobError, PostgresQueueBackend, WorkerPool, run
 
 def _run_worker_cmd(concurrency: int) -> int:
     factory = get_session_factory()
-    recorder = EvidenceRecorder()
+    st = get_settings()
+    recorder = EvidenceRecorder(settings=st)
     pool = WorkerPool(PostgresQueueBackend(factory))
+    # Engine dibuat sekali per proses worker agar semaphore batas halaman & cache tetap berlaku.
+    playwright_engine = (
+        PlaywrightEngine(settings=st) if st.playwright_render_mode.lower() != "never" else None
+    )
 
     def handle_analyze(payload: dict) -> None:
         cid = payload.get("candidate_id")
@@ -28,7 +34,12 @@ def _run_worker_cmd(concurrency: int) -> int:
             cand = db.get(Candidate, cid)
             if cand is None:
                 raise PermanentJobError(f"candidate {cid} not found")
-            out = run_analysis_pipeline(cand.first_url, evidence_recorder=recorder)
+            out = run_analysis_pipeline(
+                cand.first_url,
+                playwright_engine=playwright_engine,
+                evidence_recorder=recorder,
+                settings=st,
+            )
             persist_edges(db, out.infra_edges, commit=False)
             recorder.record_to_db(
                 db,
@@ -37,7 +48,7 @@ def _run_worker_cmd(concurrency: int) -> int:
                 files=out.files,
                 crawl_status=out.fetch.fetch_status.value,
                 status_code=out.fetch.status_code,
-                engine="http",
+                engine=out.engine,
                 resolved_ip=out.fetch.resolved_ip,
                 elapsed_ms=out.fetch.elapsed_ms,
                 error=out.fetch.error,

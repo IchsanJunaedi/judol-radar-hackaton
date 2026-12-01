@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     crawler_max_pages_per_host: int = 10
     playwright_max_concurrent_pages: int = 2
     playwright_timeout_ms: int = 20_000
+    # auto = render hanya bila HTTP gagal (status non-OK yang bisa dipulihkan); always = selalu;
+    # never = matikan browser sepenuhnya.
+    playwright_render_mode: str = "auto"
+    playwright_screenshot_enabled: bool = True
     screenshot_dir: str = str(ROOT / "data" / "screenshots")
     evidence_dir: str = str(ROOT / "data" / "evidence")
 

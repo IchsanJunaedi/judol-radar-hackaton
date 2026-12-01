@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     crawler_max_depth: int = 2
     crawler_max_pages: int = 100
     crawler_max_pages_per_host: int = 10
+    crawl_lead_auto_enqueue: bool = True
+    crawl_lead_max_depth: int = 1
+    crawl_lead_max_per_page: int = 10
+    crawl_lead_min_risk_score: float = 10.0
     playwright_max_concurrent_pages: int = 2
     playwright_timeout_ms: int = 20_000
     # auto = render hanya bila HTTP gagal (status non-OK yang bisa dipulihkan); always = selalu;

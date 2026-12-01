@@ -13,7 +13,13 @@ from app.db.session import get_session_factory
 from app.evidence import EvidenceRecorder
 from app.infra.graph import persist_edges
 from app.intake.service import ANALYZE_JOB
-from app.workers import PermanentJobError, PostgresQueueBackend, WorkerPool, run_analysis_pipeline
+from app.workers import (
+    PermanentJobError,
+    PostgresQueueBackend,
+    WorkerPool,
+    enqueue_crawl_leads,
+    run_analysis_pipeline,
+)
 
 
 def _run_worker_cmd(concurrency: int) -> int:
@@ -30,6 +36,8 @@ def _run_worker_cmd(concurrency: int) -> int:
         cid = payload.get("candidate_id")
         if not isinstance(cid, int):
             raise PermanentJobError("missing integer candidate_id")
+        raw_depth = payload.get("depth", 0)
+        depth = raw_depth if isinstance(raw_depth, int) and raw_depth >= 0 else 0
         with factory() as db:
             cand = db.get(Candidate, cid)
             if cand is None:
@@ -41,6 +49,7 @@ def _run_worker_cmd(concurrency: int) -> int:
                 settings=st,
             )
             persist_edges(db, out.infra_edges, commit=False)
+            enqueue_crawl_leads(db, cand, out, current_depth=depth, settings=st, commit=False)
             recorder.record_to_db(
                 db,
                 cand,

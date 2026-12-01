@@ -1,5 +1,6 @@
 """Background worker pool, retry reliability, dan end-to-end analysis pipeline."""
 
+from app.workers.leads import CrawlLead, enqueue_crawl_leads, extract_crawl_leads
 from app.workers.runner import (
     AnalysisPipelineOutput,
     InMemoryQueueBackend,
@@ -15,6 +16,7 @@ from app.workers.runner import (
 
 __all__ = [
     "AnalysisPipelineOutput",
+    "CrawlLead",
     "InMemoryQueueBackend",
     "PermanentJobError",
     "PostgresQueueBackend",
@@ -23,5 +25,7 @@ __all__ = [
     "WorkerPool",
     "WorkerStats",
     "browser_render_to_fetch_result",
+    "enqueue_crawl_leads",
+    "extract_crawl_leads",
     "run_analysis_pipeline",
 ]

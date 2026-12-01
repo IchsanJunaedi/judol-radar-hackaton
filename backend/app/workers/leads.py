@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.normalize import InvalidTarget, normalize
 from app.db.models import Candidate
+from app.infra.expansion import ExpansionController
+from app.infra.graph import InfraGraph
 from app.intake import service as intake
 from app.workers.runner import AnalysisPipelineOutput
 
@@ -171,6 +173,81 @@ def enqueue_crawl_leads(
                     source="crawl_lead",
                     method=lead.method,
                     raw_ref=parent.first_url,
+                    job_depth=next_depth,
+                    commit=False,
+                )
+        except InvalidTarget:
+            continue
+        if res.created:
+            created_hosts.append(res.candidate.host)
+    if commit:
+        db.commit()
+    return created_hosts
+
+
+_PROTECTED_PUBLIC_SUFFIXES: tuple[str, ...] = (
+    ".go.id",
+    ".ac.id",
+    ".sch.id",
+    ".mil.id",
+    ".or.id",
+    ".edu",
+    ".gov",
+    ".ac.uk",
+    ".gov.uk",
+    ".edu.au",
+)
+
+
+def _is_protected_public_domain(host: str) -> bool:
+    h = host.lower().strip(".")
+    return any(h.endswith(sfx) or h == sfx.lstrip(".") for sfx in _PROTECTED_PUBLIC_SUFFIXES)
+
+
+def enqueue_infra_leads(
+    db: Session,
+    parent: Candidate,
+    out: AnalysisPipelineOutput,
+    *,
+    current_depth: int = 0,
+    settings: Settings | None = None,
+    commit: bool = False,
+) -> list[str]:
+    """Ekspansi domain serumpun dari TLS SAN/CNAME/NS/IP non-CDN khusus kandidat berisiko tinggi."""
+    st = settings or get_settings()
+    if not st.infra_lead_auto_enqueue or current_depth >= st.crawl_lead_max_depth:
+        return []
+    if out.classification.risk_score < st.infra_lead_min_risk_score:
+        return []
+    if out.classification.likely_false_positive:
+        return []
+    if _is_protected_public_domain(parent.host):
+        return []
+
+    graph = InfraGraph()
+    graph.add_edges(out.infra_edges)
+    ctrl = ExpansionController(
+        max_depth=1,
+        max_fanout=st.infra_lead_max_per_candidate,
+        budget=st.infra_lead_max_per_candidate,
+        skip_shared_infra=True,
+        settings=st,
+    )
+    expansion = ctrl.expand(graph, [parent.host])
+
+    created_hosts: list[str] = []
+    next_depth = current_depth + 1
+    for lead in expansion.leads:
+        if _is_protected_public_domain(lead.domain):
+            continue
+        try:
+            with db.begin_nested():
+                res = intake.ingest(
+                    db,
+                    lead.domain,
+                    source="infra_expansion",
+                    method=f"infra_{lead.pivot_type}",
+                    raw_ref=f"{parent.host}->{lead.pivot_type}:{lead.pivot_value}",
                     job_depth=next_depth,
                     commit=False,
                 )

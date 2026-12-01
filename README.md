@@ -12,8 +12,18 @@ cd backend
 uv sync
 uv run alembic upgrade head
 uv run python -m app.cli create-admin <nama>   # token tampil sekali
-uv run uvicorn app.main:app --reload           # http://localhost:8000/docs
-uv run pytest                                  # test memakai DB judol_radar_test
+uv run uvicorn app.main:app --reload           # http://localhost:8000/docs & /dashboard
+uv run python -m app.cli run-worker            # jalankan worker analisis di terminal terpisah
+uv run pytest --ignore=tests/test_discovery_live_smoke.py  # test memakai DB judol_radar_test
+```
+
+## Menjalankan via Docker Compose
+Prasyarat: Docker Desktop berjalan.
+
+```bash
+cp .env.example .env            # isi API key jika ada
+docker compose up -d --build    # menjalankan PostgreSQL, migrasi Alembic, API (:8000), dan worker
+docker compose exec api uv run --no-sync python -m app.cli create-admin <nama>
 ```
 
 ## Auth

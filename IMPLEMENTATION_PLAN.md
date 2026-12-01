@@ -26,7 +26,7 @@ Centang hanya setelah test lolos dijalankan.
 - [x] Job queue PostgreSQL `SKIP LOCKED` (priority, retry+backoff, lease reclaim, dedup_key) — test 6 worker paralel
 - [x] FastAPI: health, users, candidates (intake/list/detail/csv), stats, jobs/stats
 - [ ] Frontend Next.js skeleton (ditunda — tidak dalam prioritas Phase 1 yang ditetapkan)
-- [ ] docker-compose (ditunda — PostgreSQL lokal via Homebrew dipakai)
+- [x] docker-compose (`docker-compose.yml` + `backend/Dockerfile`: PostgreSQL 16, migrate, API, worker non-root; config tervalidasi via `docker compose config`)
 - [x] Dokumentasi: `README.md`
 
 ## Phase 2 — Discovery (selesai; 21 unit/mock test + 1 live smoke test crt.sh lolos; DB integration test menunggu PostgreSQL lokal)

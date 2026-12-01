@@ -26,6 +26,7 @@ from app.evidence import (
 from app.infra.asn_collector import AsnReport, TxtQueryFn, collect_asn
 from app.infra.dns_collector import DnsQueryFn, DnsReport, collect_dns
 from app.infra.graph import InfraEdgeRecord, InfraProfile, edges_from_profile
+from app.infra.rdap_collector import RdapReport, collect_rdap
 from app.infra.tls_collector import TlsFetchFn, TlsReport, collect_tls
 from app.providers import ProviderFingerprintReport, analyze_provider_fingerprints
 from app.queue import jobs as pg_jobs
@@ -388,6 +389,7 @@ class AnalysisPipelineOutput:
     infra_edges: list[InfraEdgeRecord]
     classification: ClassificationResult
     bundle: EvidenceBundle
+    rdap: RdapReport | None = None
     providers: ProviderFingerprintReport | None = None
     files: RecordedEvidenceFiles | None = None
     render: BrowserRenderResult | None = None
@@ -481,6 +483,7 @@ def run_analysis_pipeline(
     dns_query_fn: DnsQueryFn | None = None,
     asn_query_fn: TxtQueryFn | None = None,
     tls_fetch_fn: TlsFetchFn | None = None,
+    rdap_fn: Callable[..., RdapReport] | None = None,
     resolver: ResolverFn | None = None,
     evidence_recorder: EvidenceRecorder | None = None,
     discovery_source: str = "unknown",
@@ -551,6 +554,12 @@ def run_analysis_pipeline(
         provider_report=providers,
         source_confidence=source_confidence,
     )
+    rdap_rep: RdapReport | None = None
+    if rdap_fn is not None:
+        rdap_rep = rdap_fn(fetch.final_url, settings=st, resolver=resolver)
+    elif cls.risk_score >= st.infra_rdap_min_risk_score and resolver is None:
+        rdap_rep = collect_rdap(fetch.final_url, settings=st)
+
     bundle = build_evidence_bundle(
         parsed=parsed,
         classification=cls,
@@ -565,6 +574,7 @@ def run_analysis_pipeline(
         provider_report=providers,
         dns=dns_rep,
         asns=asn_reps,
+        rdap=rdap_rep,
         tls=tls_rep,
     )
     files = evidence_recorder.save_to_filesystem(bundle) if evidence_recorder is not None else None
@@ -579,6 +589,7 @@ def run_analysis_pipeline(
         infra_edges=edges,
         classification=cls,
         bundle=bundle,
+        rdap=rdap_rep,
         providers=providers,
         files=files,
         render=render,

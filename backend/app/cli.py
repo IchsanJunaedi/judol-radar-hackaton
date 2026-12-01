@@ -18,6 +18,7 @@ from app.workers import (
     PostgresQueueBackend,
     WorkerPool,
     enqueue_crawl_leads,
+    enqueue_infra_leads,
     run_analysis_pipeline,
 )
 
@@ -50,6 +51,7 @@ def _run_worker_cmd(concurrency: int) -> int:
             )
             persist_edges(db, out.infra_edges, commit=False)
             enqueue_crawl_leads(db, cand, out, current_depth=depth, settings=st, commit=False)
+            enqueue_infra_leads(db, cand, out, current_depth=depth, settings=st, commit=False)
             recorder.record_to_db(
                 db,
                 cand,

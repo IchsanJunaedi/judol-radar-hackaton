@@ -10,9 +10,10 @@ from app.crawler.redirect import RedirectSummary
 from app.db.models import Candidate, Job, Observation
 from app.evidence import EvidenceBundle
 from app.infra.dns_collector import DnsReport
+from app.infra.graph import EdgeType, InfraEdgeRecord, NodeType
 from app.infra.tls_collector import TlsReport
 from app.intake import service as intake
-from app.workers.leads import enqueue_crawl_leads, extract_crawl_leads
+from app.workers.leads import enqueue_crawl_leads, enqueue_infra_leads, extract_crawl_leads
 from app.workers.runner import AnalysisPipelineOutput
 
 
@@ -161,3 +162,58 @@ def test_enqueue_crawl_leads_respects_depth_and_persists_provenance(db):
     )
     assert enqueue_crawl_leads(db, child, out2, current_depth=1, settings=st, commit=True) == []
     assert db.scalar(select(Candidate).where(Candidate.host == "depth2-stop.com")) is None
+
+
+def test_enqueue_infra_leads_strict_guards(db):
+    # 1. High-risk operator -> ekspansi TLS SAN non-CDN & simpan provenance
+    parent = intake.ingest(
+        db, "https://cipit88in.com/", source="crawl_lead", method="crawl_redirect"
+    ).candidate
+    out = _make_output(
+        url="https://cipit88in.com/", final_url="https://cipit88in.com/", risk_score=80.0
+    )
+    out.infra_edges = [
+        InfraEdgeRecord(
+            src_type=NodeType.DOMAIN,
+            src_value="cipit88in.com",
+            dst_type=NodeType.CERTIFICATE,
+            dst_value="sha256:abc",
+            edge_type=EdgeType.HAS_CERT,
+            source="tls",
+        ),
+        InfraEdgeRecord(
+            src_type=NodeType.DOMAIN,
+            src_value="mirror88.com",
+            dst_type=NodeType.CERTIFICATE,
+            dst_value="sha256:abc",
+            edge_type=EdgeType.HAS_CERT,
+            source="tls",
+        ),
+        InfraEdgeRecord(
+            src_type=NodeType.DOMAIN,
+            src_value="korban.ac.id",
+            dst_type=NodeType.CERTIFICATE,
+            dst_value="sha256:abc",
+            edge_type=EdgeType.HAS_CERT,
+            source="tls",
+        ),
+    ]
+    st = Settings(infra_lead_min_risk_score=50.0, infra_lead_max_per_candidate=5)
+    created = enqueue_infra_leads(db, parent, out, current_depth=0, settings=st, commit=True)
+    assert created == ["mirror88.com"]  # korban.ac.id dilewati oleh guard domain publik
+
+    # 2. Risk rendah -> tidak ekspansi
+    low = intake.ingest(db, "https://lowrisk.com/", source="manual", method="api").candidate
+    out_low = _make_output(
+        url="https://lowrisk.com/", final_url="https://lowrisk.com/", risk_score=20.0
+    )
+    out_low.infra_edges = out.infra_edges
+    assert enqueue_infra_leads(db, low, out_low, current_depth=0, settings=st, commit=True) == []
+
+    # 3. Domain institusi yang disusupi (.ac.id) -> tidak ekspansi
+    edu = intake.ingest(db, "https://kampus.ac.id/", source="manual", method="api").candidate
+    out_edu = _make_output(
+        url="https://kampus.ac.id/", final_url="https://kampus.ac.id/", risk_score=90.0
+    )
+    out_edu.infra_edges = out.infra_edges
+    assert enqueue_infra_leads(db, edu, out_edu, current_depth=0, settings=st, commit=True) == []

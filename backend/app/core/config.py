@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     infra_expansion_max_fanout: int = 10
     infra_expansion_budget: int = 50
     infra_max_cert_san_fanout: int = 20
+    infra_rdap_min_risk_score: float = 30.0
+    infra_lead_auto_enqueue: bool = True
+    infra_lead_min_risk_score: float = 50.0
+    infra_lead_max_per_candidate: int = 5
 
     # Job queue
     job_lease_seconds: int = 300

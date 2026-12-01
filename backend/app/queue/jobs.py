@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.db.models import Job, JobStatus, utcnow
 
 MAX_ERROR_LEN = 2000
+MAX_RETRY_DELAY_SECONDS = 3600
 
 
 def enqueue(
@@ -107,9 +108,36 @@ def fail(
         job.finished_at = utcnow()
     else:
         job.status = JobStatus.QUEUED.value
-        job.run_after = utcnow() + timedelta(seconds=retry_delay_seconds * 2 ** (job.attempts - 1))
+        cap = min(MAX_RETRY_DELAY_SECONDS, get_settings().job_max_retry_delay_seconds)
+        delay = min(cap, retry_delay_seconds * 2 ** max(0, job.attempts - 1))
+        job.run_after = utcnow() + timedelta(seconds=delay)
     db.commit()
     return True
+
+
+def requeue_failed(db: Session, *, kind: str | None = None, limit: int = 50) -> int:
+    """Dead-letter replay: masukkan ulang job FAILED ke antrean untuk dicoba kembali."""
+    capped = max(1, min(limit, 500))
+    stmt = (
+        select(Job)
+        .where(Job.status == JobStatus.FAILED.value)
+        .order_by(Job.id.asc())
+        .limit(capped)
+        .with_for_update(skip_locked=True)
+    )
+    if kind:
+        stmt = stmt.where(Job.kind == kind)
+    rows = list(db.scalars(stmt))
+    now = utcnow()
+    for job in rows:
+        job.status = JobStatus.QUEUED.value
+        job.attempts = 0
+        job.run_after = now
+        job.locked_by = None
+        job.locked_until = None
+        job.finished_at = None
+    db.commit()
+    return len(rows)
 
 
 def stats(db: Session) -> dict[str, int]:

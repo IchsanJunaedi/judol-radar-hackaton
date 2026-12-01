@@ -19,19 +19,64 @@ class Settings(BaseSettings):
     submission_max_batch_size: int = 20
     submission_batch_interval_seconds: int = 3
 
-    # Intake limits
+    # Intake & report limits
     csv_max_rows: int = 10000
     csv_max_bytes: int = 2_000_000
+
+    # Discovery limits
+    discovery_http_timeout_seconds: float = 20.0
+    discovery_user_agent: str = "JudolRadar/0.1 (+OSINT-research; passive)"
+    discovery_default_limit: int = 100
+    discovery_max_limit: int = 500
+
+    # Crawler limits & safety
+    crawler_user_agent: str = "JudolRadarCrawler/0.1 (+OSINT-research; passive)"
+    crawler_timeout_seconds: float = 15.0
+    crawler_max_response_bytes: int = 2_000_000  # 2 MB cap
+    crawler_max_redirects: int = 5
+    crawler_max_retries: int = 2
+    crawler_retry_backoff_seconds: float = 1.0
+    crawler_rate_per_host_per_minute: float = 12.0
+    crawler_allowed_ports: tuple[int, ...] = (80, 443)
+    crawler_respect_robots_txt: bool = True
+    crawler_max_depth: int = 2
+    crawler_max_pages: int = 100
+    crawler_max_pages_per_host: int = 10
+    playwright_max_concurrent_pages: int = 2
+    playwright_timeout_ms: int = 20_000
+    screenshot_dir: str = str(ROOT / "data" / "screenshots")
+    evidence_dir: str = str(ROOT / "data" / "evidence")
+
+    # Infrastructure Intelligence & Expansion limits
+    infra_timeout_seconds: float = 10.0
+    infra_rdap_base_url: str = "https://rdap.org/domain/"
+    infra_expansion_max_depth: int = 2
+    infra_expansion_max_fanout: int = 10
+    infra_expansion_budget: int = 50
+    infra_max_cert_san_fanout: int = 20
 
     # Job queue
     job_lease_seconds: int = 300
     job_max_attempts: int = 3
+
+    # Human verification review lock
+    review_lock_seconds: int = 300
+
+    # Optimization, auth guard & worker concurrency (Phase 8)
+    auth_max_failed_attempts: int = 10
+    auth_window_seconds: int = 60
+    auth_lockout_seconds: int = 120
+    worker_concurrency: int = 2
+    worker_poll_interval_seconds: float = 0.5
+    job_max_retry_delay_seconds: int = 3600
 
     # Secrets: SecretStr agar tidak tercetak di repr/log.
     otx_api_key: SecretStr = SecretStr("")
     abuse_ch_auth_key: SecretStr = SecretStr("")
     virustotal_api_key: SecretStr = SecretStr("")
     brave_search_api_key: SecretStr = SecretStr("")
+    google_cse_api_key: SecretStr = SecretStr("")
+    google_cse_cx: str = ""
 
 
 @lru_cache

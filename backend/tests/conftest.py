@@ -26,7 +26,9 @@ def db(factory):
     with factory() as s:
         s.execute(
             text(
-                "TRUNCATE users, candidates, observations, audit_log, jobs RESTART IDENTITY CASCADE"
+                "TRUNCATE users, candidates, observations, audit_log, jobs, infra_edge, "
+                "crawl_runs, evidence, reviews, submission_batches, submission_items "
+                "RESTART IDENTITY CASCADE"
             )
         )
         s.commit()

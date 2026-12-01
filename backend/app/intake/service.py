@@ -33,6 +33,7 @@ def ingest(
     fetch_status: str = "ok",
     observed_at: datetime | None = None,
     actor: User | None = None,
+    job_depth: int = 0,
     commit: bool = True,
 ) -> IngestResult:
     """Raise InvalidTarget jika input bukan kandidat domain yang valid."""
@@ -66,7 +67,10 @@ def ingest(
         )
     )
     if created:
-        jobs.enqueue(db, ANALYZE_JOB, {"candidate_id": cand.id}, dedup_key=f"analyze:{cand.id}")
+        payload: dict[str, int] = {"candidate_id": cand.id}
+        if job_depth > 0:
+            payload["depth"] = job_depth
+        jobs.enqueue(db, ANALYZE_JOB, payload, dedup_key=f"analyze:{cand.id}")
     if commit:
         db.commit()
     return IngestResult(cand, created)

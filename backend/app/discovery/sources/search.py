@@ -286,3 +286,134 @@ class GoogleCseSource(DiscoverySource):
             fetched_at=now,
             raw_ref=raw_ref,
         )
+
+
+class SearxngSource(DiscoverySource):
+    name = "searxng"
+    method = "search_api"
+    confidence = ConfidenceLevel.LEAD
+    requires_api_key = False
+    description = "SearXNG self-hosted metasearch (JSON API, gratis tanpa API key)"
+    default_rate_per_minute = 10.0  # konservatif agar engine hulu tidak memblokir IP
+    default_daily_quota = 500
+
+    def __init__(
+        self,
+        *,
+        settings: Settings | None = None,
+        client: httpx.Client | None = None,
+    ) -> None:
+        self._settings = settings or get_settings()
+        self._client = client
+
+    def is_configured(self) -> bool:
+        return bool(self._settings.searxng_base_url.strip())
+
+    def discover(self, query: str | None = None, *, limit: int = 20) -> DiscoveryResult:
+        if not self.is_configured():
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.NOT_CONFIGURED,
+                error="SEARXNG_BASE_URL is not configured",
+            )
+        q = (query or "").strip()
+        if not q:
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.EMPTY,
+                error="query required for searxng",
+            )
+
+        base = self._settings.searxng_base_url.strip().rstrip("/")
+        endpoint = f"{base}/search"
+        raw_ref = f"searxng:q={q}"
+        num = max(1, min(limit, 50))
+
+        close_after = self._client is None
+        client = self._client or make_http_client(self._settings)
+        try:
+            resp = client.get(endpoint, params={"q": q, "format": "json"})
+        except httpx.TimeoutException:
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.TIMEOUT,
+                raw_ref=raw_ref,
+                error="SearXNG request timed out",
+            )
+        except httpx.HTTPError as e:
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.NETWORK_ERROR,
+                raw_ref=raw_ref,
+                error=f"SearXNG network error: {type(e).__name__}",
+            )
+        finally:
+            if close_after:
+                client.close()
+
+        if resp.status_code != 200:
+            return error_result_from_response(
+                source=self.name, method=self.method, response=resp, raw_ref=raw_ref
+            )
+
+        data, err = safe_json(resp)
+        if err or not isinstance(data, dict):
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.PARSE_ERROR,
+                raw_ref=raw_ref,
+                error=err or "SearXNG response is not a JSON object",
+            )
+
+        items = data.get("results") or []
+        if not isinstance(items, list):
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.PARSE_ERROR,
+                raw_ref=raw_ref,
+                error="SearXNG response 'results' is not a list",
+            )
+
+        now = utcnow()
+        seen: set[str] = set()
+        records: list[DiscoveryRecord] = []
+        for idx, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                continue
+            link = str(item.get("url") or "").strip()
+            if not link or link.lower() in seen:
+                continue
+            seen.add(link.lower())
+            records.append(
+                DiscoveryRecord(
+                    raw_target=link,
+                    source=self.name,
+                    method=self.method,
+                    observed_at=now,
+                    raw_ref=f"{raw_ref}#rank={idx}",
+                    fetch_status=FetchStatus.OK.value,
+                    confidence=self.confidence.value,
+                    metadata={
+                        "rank": idx,
+                        "title": item.get("title"),
+                        "engine": item.get("engine"),
+                    },
+                )
+            )
+            if len(records) >= num:
+                break
+
+        return DiscoveryResult(
+            source=self.name,
+            method=self.method,
+            fetch_status=FetchStatus.OK if records else FetchStatus.EMPTY,
+            records=records,
+            fetched_at=now,
+            raw_ref=raw_ref,
+        )

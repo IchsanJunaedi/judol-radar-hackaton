@@ -23,6 +23,7 @@ from app.infra.asn_collector import AsnReport
 from app.infra.dns_collector import DnsReport
 from app.infra.rdap_collector import RdapReport
 from app.infra.tls_collector import TlsReport
+from app.providers.analyzer import ProviderFingerprintReport
 
 _SAFE_NAME_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 MAX_HTML_SNIPPET_CHARS = 100_000
@@ -63,6 +64,7 @@ class EvidenceBundle:
     rdap: dict[str, Any] | None = None
     tls: dict[str, Any] | None = None
     ad_analysis: dict[str, Any] | None = None
+    provider_fingerprints: dict[str, Any] | None = None
     risk_score: float = 0.0
     priority: str = "low"
     reasons: list[str] = field(default_factory=list)
@@ -101,6 +103,7 @@ def build_evidence_bundle(
     discovery_method: str = "unknown",
     redirects: RedirectSummary | None = None,
     ad_report: AdAnalysisReport | None = None,
+    provider_report: ProviderFingerprintReport | None = None,
     dns: DnsReport | None = None,
     asns: list[AsnReport] | None = None,
     rdap: RdapReport | None = None,
@@ -110,6 +113,7 @@ def build_evidence_bundle(
     host = parsed.base_host or classification.host or "unknown"
     redir_dict = asdict(redirects) if redirects is not None else None
     ad_dict = asdict(ad_report) if ad_report is not None else None
+    prov_dict = asdict(provider_report) if provider_report is not None else None
     dns_dict = asdict(dns) if dns is not None else None
     asn_list = [asdict(a) for a in (asns or [])]
     rdap_dict = asdict(rdap) if rdap is not None else None
@@ -131,6 +135,7 @@ def build_evidence_bundle(
         rdap=rdap_dict,
         tls=tls_dict,
         ad_analysis=ad_dict,
+        provider_fingerprints=prov_dict,
         risk_score=classification.risk_score,
         priority=classification.priority.value,
         reasons=list(classification.reasons),
@@ -200,9 +205,9 @@ class EvidenceRecorder:
         payload["relevant_html"] = (bundle.relevant_html or "")[:4000]
         if shot_dest_str:
             payload["screenshot_path"] = shot_dest_str
-        jbytes = json.dumps(
-            payload, ensure_ascii=False, indent=2, default=_serialize_dt
-        ).encode("utf-8")
+        jbytes = json.dumps(payload, ensure_ascii=False, indent=2, default=_serialize_dt).encode(
+            "utf-8"
+        )
         jpath = bdir / "bundle.json"
         jpath.write_bytes(jbytes)
 

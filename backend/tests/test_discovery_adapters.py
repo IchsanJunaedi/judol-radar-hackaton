@@ -251,6 +251,14 @@ def test_build_default_registry_registers_all_adapters():
         google_cse_cx="",
     )
     reg = build_default_registry(settings=settings)
-    assert set(reg.list_names()) == {"crtsh", "otx", "urlhaus", "brave_search", "google_cse"}
+    assert set(reg.list_names()) == {
+        "crtsh",
+        "otx",
+        "urlhaus",
+        "searxng",
+        "provider_discovery",
+        "brave_search",
+        "google_cse",
+    }
     # Tanpa API key, hanya crt.sh yang siap jalan
     assert [s.name for s in reg.configured_sources()] == ["crtsh"]

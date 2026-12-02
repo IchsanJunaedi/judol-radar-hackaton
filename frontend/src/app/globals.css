@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Ubuntu", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-obsidian: #0c0f10;
+  --color-charcoal: #111415;
+  --color-surface-card: #191c1d;
+  --color-surface-interactive: #1d2021;
+  --color-border-teal: #3b4a45;
+  --color-mint: #4fffdc;
+  --color-mint-deep: #14e2c0;
+  --color-ink-primary: #e1e3e4;
+  --color-ink-muted: #84948e;
+  --color-signal-green: #80ff9a;
+  --color-signal-amber: #ffb95f;
+  --color-signal-red: #ffb2b7;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background-color: #111415;
+  color: #e1e3e4;
+  font-family: "Ubuntu", ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: "Space Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Architectural subtle dark-teal scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0c0f10;
+}
+::-webkit-scrollbar-thumb {
+  background: #2b3632;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3b4a45;
+}

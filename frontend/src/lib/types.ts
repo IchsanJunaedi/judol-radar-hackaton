@@ -174,6 +174,7 @@ export interface DiscoveryRunReport {
   created: number;
   duplicates: number;
   invalid: number;
+  filtered_noise?: number;
   invalid_samples: { input: string; reason: string }[];
   raw_ref: string | null;
   error: string | null;
@@ -186,6 +187,7 @@ export interface IntakeBatchSummary {
   created: number;
   duplicates: number;
   invalid: number;
+  filtered_noise?: number;
   invalid_samples: { input: string; reason: string }[];
 }
 

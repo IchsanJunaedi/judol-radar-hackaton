@@ -233,6 +233,79 @@ def submit_review(
     return review_row
 
 
+_REVIEWER_SETTABLE_STATUSES = {
+    CandidateStatus.DISCOVERED,
+    CandidateStatus.ANALYZED,
+    CandidateStatus.EVIDENCE_READY,
+    CandidateStatus.REVIEWED,
+    CandidateStatus.REJECTED,
+}
+
+
+def change_candidate_status(
+    db: Session,
+    candidate: Candidate,
+    actor: User,
+    *,
+    target_status: CandidateStatus,
+    reason: str | None = None,
+    expected_version: int | None = None,
+    now: datetime | None = None,
+    commit: bool = True,
+) -> Candidate:
+    """Izinkan reviewer/admin mengubah status kandidat antar-state non-panitia di /review."""
+    ts = now or utcnow()
+
+    if expected_version is not None and candidate.version != expected_version:
+        raise ReviewConflictError(
+            f"version conflict: expected {expected_version}, current {candidate.version}"
+        )
+
+    if is_lock_active(candidate, ts) and candidate.locked_by_user_id != actor.id:
+        raise ReviewLockError(
+            f"candidate locked by user_id={candidate.locked_by_user_id} "
+            f"until {candidate.locked_until.isoformat()}"
+        )
+
+    if target_status not in _REVIEWER_SETTABLE_STATUSES:
+        raise ReviewValidationError(
+            f"status {target_status.value} tidak dapat diubah langsung oleh reviewer"
+        )
+
+    cur = CandidateStatus(candidate.status)
+    if cur == CandidateStatus.ACCEPTED:
+        raise ReviewValidationError("status ACCEPTED panitia tidak dapat diubah")
+
+    clean_reason = (reason or "").strip()[:2000] or None
+    if target_status == CandidateStatus.REJECTED and (not clean_reason or len(clean_reason) < 3):
+        raise ReviewValidationError("rejection reason is required (min 3 chars)")
+
+    candidate.status = target_status.value
+    candidate.needs_investigation = False
+    candidate.decision_source = "reviewer"
+    candidate.rejection_reason = clean_reason if target_status == CandidateStatus.REJECTED else None
+    candidate.locked_by_user_id = None
+    candidate.locked_until = None
+    candidate.version += 1
+
+    auth.audit(
+        db,
+        actor,
+        "review.status_change",
+        "candidate",
+        candidate.id,
+        {
+            "from_status": cur.value,
+            "to_status": target_status.value,
+            "reason": clean_reason,
+            "version": candidate.version,
+        },
+    )
+    if commit:
+        db.commit()
+    return candidate
+
+
 def resolve_safe_artifact_path(
     file_path: str | None, *, settings: Settings | None = None
 ) -> Path | None:

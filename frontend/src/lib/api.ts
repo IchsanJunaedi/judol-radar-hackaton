@@ -138,6 +138,19 @@ export const runDiscovery = (
     body: JSON.stringify(payload),
   });
 
+export const enqueueDiscovery = (
+  token: string,
+  payload: { source: string; query?: string | null; limit?: number | null }
+) =>
+  apiRequest<{ queued: boolean; job_id: number | null; source: string }>(
+    "/api/discovery/enqueue",
+    token,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+
 export const importDiscoveryReport = (
   token: string,
   payload: { file: File; source_label: string; raw_ref?: string; fmt: string }
@@ -230,6 +243,20 @@ export const submitReview = (
     candidate_version: number;
     needs_investigation: boolean;
   }>(`/api/candidates/${id}/review`, token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const changeCandidateStatus = (
+  token: string,
+  id: number,
+  payload: {
+    status: string;
+    reason?: string;
+    expected_version?: number;
+  }
+) =>
+  apiRequest<Candidate>(`/api/candidates/${id}/status`, token, {
     method: "POST",
     body: JSON.stringify(payload),
   });

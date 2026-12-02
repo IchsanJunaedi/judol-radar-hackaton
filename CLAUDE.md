@@ -17,7 +17,7 @@ Baca `PROJECT_BRIEF.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md` sebelum bek
 6. Batas batch (20) dan jeda (3 dtk) lewat konfigurasi, bukan hardcode; tandai "belum diverifikasi".
 7. Tidak ada otomasi pengiriman form kompetisi. MVP = export + manual.
 8. Tidak ada klik iklan otomatis; ad analysis pasif.
-9. Tidak ada API berbayar; API gratis harus punya rate limiter + handling kuota habis.
+9. Core sistem tidak bergantung pada API berbayar; API berbayar opsional (mis. `TWITTERAPI_IO_KEY`) hanya diaktifkan lewat `.env` dengan rate limiter & kuota harian ketat (tidak masuk rotasi otomatis).
 
 ## Aturan Keamanan Crawler
 - Semua fetch melalui `safe_fetch` (SSRF guard): resolve DNS → validasi semua IP (blok loopback, private, link-local, multicast, reserved, metadata 169.254.169.254, IPv6 setara) → connect ke IP tervalidasi (cegah DNS rebinding) → validasi ulang tiap redirect.

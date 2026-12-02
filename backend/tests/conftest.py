@@ -4,8 +4,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-# Isolasi test dari setelan opsional di .env lokal (mis. PLAYWRIGHT_SCREENSHOT_ENABLED=false).
+# Isolasi test dari setelan opsional di .env lokal.
 os.environ.setdefault("PLAYWRIGHT_SCREENSHOT_ENABLED", "true")
+os.environ.setdefault("TWITTERAPI_IO_KEY", "")
 
 from app.core.config import get_settings  # noqa: E402
 from app.db import models  # noqa: F401

@@ -3,9 +3,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, ExternalLink, Globe, Play, RefreshCw } from "lucide-react";
-import { ApiError, fetchTwitterResults, runDiscovery } from "@/lib/api";
+import { ApiError, enqueueDiscovery, fetchTwitterResults } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { DiscoveryRunReport, TwitterResultsResponse } from "@/lib/types";
+import type { TwitterResultsResponse } from "@/lib/types";
 import {
   AccessDenied,
   Card,
@@ -24,7 +24,7 @@ export default function XResultsPage() {
 
   const [query, setQuery] = useState("");
   const [running, setRunning] = useState(false);
-  const [runReport, setRunReport] = useState<DiscoveryRunReport | null>(null);
+  const [queueMsg, setQueueMsg] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
@@ -48,6 +48,12 @@ export default function XResultsPage() {
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (!token || !user || user.role === "submitter") return;
+    const id = setInterval(() => void loadData(), 5000);
+    return () => clearInterval(id);
+  }, [token, user, loadData]);
+
   if (!user) return null;
   if (user.role === "submitter") {
     return <AccessDenied requiredRoles="admin atau reviewer" currentRole={user.role} />;
@@ -57,17 +63,21 @@ export default function XResultsPage() {
     e.preventDefault();
     setRunning(true);
     setRunError(null);
-    setRunReport(null);
+    setQueueMsg(null);
     try {
-      const rep = await runDiscovery(token, {
+      const res = await enqueueDiscovery(token, {
         source: "twitter_x",
         query: query.trim() || null,
         limit: 100,
       });
-      setRunReport(rep);
+      setQueueMsg(
+        res.queued
+          ? `Job #${res.job_id} masuk antrean worker. Hasil akan muncul otomatis di tabel di bawah.`
+          : "Penarikan X sudah sedang berjalan di worker — hasil akan muncul otomatis."
+      );
       void loadData();
     } catch (err) {
-      setRunError(err instanceof ApiError ? err.detail : "Gagal menjalankan scrape X.");
+      setRunError(err instanceof ApiError ? err.detail : "Gagal mengantrekan scrape X.");
     } finally {
       setRunning(false);
     }
@@ -155,11 +165,9 @@ export default function XResultsPage() {
           </button>
         </form>
         <ErrorAlert message={runError} />
-        {runReport && (
+        {queueMsg && (
           <div className="mt-3">
-            <SuccessAlert
-              message={`Status: ${runReport.fetch_status} • Ditemukan ${runReport.discovered} • Baru ${runReport.created} • Duplikat ${runReport.duplicates} • Noise ${runReport.filtered_noise}`}
-            />
+            <SuccessAlert message={queueMsg} />
           </div>
         )}
       </Card>

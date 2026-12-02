@@ -11,7 +11,7 @@ from app.discovery.runner import DiscoveryRunner, build_default_registry
 
 def test_discovery_api_sources_run_report_and_community(client, db, tokens):
     crtsh_fixture = [
-        {"id": 9001, "name_value": "*.slot-live.example.com\npromo.slot-live.example.com"},
+        {"id": 9001, "name_value": "*.slot-live.com\npromo.slot-live.com"},
         {"id": 9002, "name_value": "localhost"},
     ]
     transport = httpx.MockTransport(lambda req: httpx.Response(200, json=crtsh_fixture))
@@ -52,7 +52,7 @@ def test_discovery_api_sources_run_report_and_community(client, db, tokens):
         comm_resp = client.post(
             "/api/community/submit",
             json={
-                "urls": ["hxxps://slot-live[.]example.com/login", "baru-komunitas.example.org"],
+                "urls": ["hxxps://slot-live[.]com/login", "baru-komunitas.example.org"],
                 "reporter": "relawan-a",
                 "reference_url": "https://laporan.example.id/1",
             },

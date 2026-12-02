@@ -341,6 +341,52 @@ def test_dashboard_ui_renders_and_hides_acceptance_rate_in_real_chromium():
                                     }
                                 ],
                                 "latest_bundle": {"extracted_text": "Daftar slot deposit QRIS"},
+                                "review_summary": {
+                                    "providers": [
+                                        {
+                                            "name": "Pragmatic Play",
+                                            "slug": "pragmatic_play",
+                                            "confidence": "high",
+                                            "technical_hits": ["asset_domain:pragmaticplay.net"],
+                                            "content_hits": [],
+                                        }
+                                    ],
+                                    "provider_highest_confidence": "high",
+                                    "rdap": {
+                                        "registrar": "NameSilo LLC",
+                                        "registered_at": "2026-01-02T00:00:00Z",
+                                        "expires_at": "2027-01-02T00:00:00Z",
+                                        "statuses": ["clientTransferProhibited"],
+                                        "nameservers": ["ns1.dns-parking.com"],
+                                        "fetch_status": "ok",
+                                    },
+                                    "redirect": {
+                                        "initial_url": "https://rotator.example/",
+                                        "final_url": "https://slot-ui.example.xyz/",
+                                        "hop_count": 2,
+                                        "crossed_registrable_domain": True,
+                                        "domains_visited": [
+                                            "rotator.example",
+                                            "slot-ui.example.xyz",
+                                        ],
+                                        "meta_refresh_url": None,
+                                    },
+                                    "dns": {"a": ["203.0.113.7"], "ns": ["ns1.dns-parking.com"]},
+                                    "tls": {
+                                        "issuer_cn": "R3",
+                                        "issuer_org": "Let's Encrypt",
+                                        "not_after": "2027-01-01",
+                                        "sha256_fingerprint": "abc123",
+                                        "san_domains": ["slot-ui.example.xyz"],
+                                        "fetch_status": "ok",
+                                    },
+                                    "ad_network_domains": ["propellerads.com"],
+                                    "ad_landing_leads": ["https://ads-target.example/promo"],
+                                    "likely_false_positive": False,
+                                    "possible_hijack_victim": False,
+                                    "suspected_operator": True,
+                                    "priority": "high",
+                                },
                                 "screenshot_url": None,
                                 "infra_relations": [],
                                 "infra_disclaimer": "Kesamaan infra adalah petunjuk.",
@@ -391,6 +437,17 @@ def test_dashboard_ui_renders_and_hides_acceptance_rate_in_real_chromium():
             page.click(".cand-item")
             page.wait_for_selector("#btnApprove")
             assert "slot-ui.example.xyz" in page.inner_text("#detailPane")
+
+            # Data bukti penting harus terlihat reviewer, bukan terkubur di JSON mentah.
+            # Playwright inner_text() bisa memotong pane panjang; textContent lebih andal.
+            detail_text = page.locator("#detailPane").text_content() or ""
+            assert "Provider Fingerprint" in detail_text
+            assert "Pragmatic Play" in detail_text
+            assert "asset_domain:pragmaticplay.net" in detail_text
+            assert "RDAP" in detail_text and "NameSilo LLC" in detail_text
+            assert "Redirect" in detail_text and "https://slot-ui.example.xyz/" in detail_text
+            assert "DUGAAN OPERATOR" in detail_text
+
             page.click("#btnApprove")
             page.wait_for_timeout(150)
 

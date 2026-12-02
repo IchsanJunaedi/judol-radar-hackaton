@@ -161,9 +161,7 @@ def _parse_json_records(
             ref = f"{base_ref}#item={idx}"
             rec_source = source
         elif isinstance(item, dict):
-            target = str(
-                item.get("url") or item.get("domain") or item.get("host") or ""
-            ).strip()
+            target = str(item.get("url") or item.get("domain") or item.get("host") or "").strip()
             ref = str(item.get("raw_ref") or item.get("reference") or f"{base_ref}#item={idx}")
             rec_source = (
                 _sanitize_source_label(str(item.get("source")), default=source)

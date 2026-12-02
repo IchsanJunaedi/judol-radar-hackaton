@@ -9,7 +9,11 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from app.ads.analyzer import AdAnalysisReport
-from app.classify.fp_detector import FalsePositiveSignal, detect_false_positives
+from app.classify.fp_detector import (
+    FalsePositiveSignal,
+    detect_false_positives,
+    detect_institutional_victim,
+)
 from app.classify.rules import SignalHit, evaluate_positive_signals
 from app.crawler.parser import ParsedPage
 from app.crawler.redirect import RedirectSummary
@@ -46,6 +50,8 @@ class ClassificationResult:
     priority: PriorityBand
     suspected_operator: bool
     likely_false_positive: bool
+    # Indikasi domain institusi disusupi konten judol (kemungkinan korban, bukan operator).
+    possible_hijack_victim: bool = False
     false_positive_kinds: list[str] = field(default_factory=list)
     positive_signals: list[SignalHit] = field(default_factory=list)
     fp_signals: list[FalsePositiveSignal] = field(default_factory=list)
@@ -86,6 +92,7 @@ def classify_page(
                     )
                 )
     fp_hits = detect_false_positives(parsed, ad_report)
+    hijack_hit = detect_institutional_victim(parsed)
 
     cat_totals: dict[str, float] = {}
     for hit in pos_hits:
@@ -108,7 +115,10 @@ def classify_page(
     fp_kinds = sorted({fp.kind.value for fp in fp_hits})
     has_operational_structure = any(h.code == "structure_operator_form" for h in pos_hits)
     likely_fp = bool(fp_hits) and (risk_score < 50.0 or not has_operational_structure)
-    suspected_operator = risk_score >= 50.0 and not likely_fp
+    # Domain institusi yang disusupi konten judol kemungkinan besar KORBAN, bukan operator:
+    # jangan pernah memberi label "operator diduga" pada domain seperti itu.
+    hijack_victim = hijack_hit is not None
+    suspected_operator = risk_score >= 50.0 and not likely_fp and not hijack_victim
 
     reasons: list[str] = []
     if pos_hits:
@@ -120,6 +130,11 @@ def classify_page(
 
     for fp in fp_hits:
         reasons.append(f"[-{fp.penalty:.0f} FP:{fp.kind.value}] {fp.description} ({fp.evidence})")
+
+    if hijack_hit is not None:
+        reasons.append(
+            f"[!] {hijack_hit.kind.value}: {hijack_hit.description} ({hijack_hit.evidence})"
+        )
 
     if source_confidence == ConfidenceLevel.LOW_GENERAL_THREAT_INTEL.value:
         reasons.append(
@@ -136,8 +151,9 @@ def classify_page(
         priority=priority,
         suspected_operator=suspected_operator,
         likely_false_positive=likely_fp,
+        possible_hijack_victim=hijack_victim,
         false_positive_kinds=fp_kinds,
         positive_signals=pos_hits,
-        fp_signals=fp_hits,
+        fp_signals=[*fp_hits, hijack_hit] if hijack_hit is not None else fp_hits,
         reasons=reasons,
     )

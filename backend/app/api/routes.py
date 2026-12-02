@@ -276,9 +276,7 @@ def run_discovery_source(
     except KeyError as e:
         raise HTTPException(404, f"unknown discovery source: {body.source}") from e
     runner = DiscoveryRunner(registry)
-    report = runner.run_source(
-        db, body.source, query=body.query, limit=body.limit, actor=actor
-    )
+    report = runner.run_source(db, body.source, query=body.query, limit=body.limit, actor=actor)
     return report.__dict__
 
 
@@ -434,9 +432,7 @@ def lock_candidate(
 ) -> Candidate:
     c = _get_candidate_or_404(db, cid)
     try:
-        return review_svc.acquire_lock(
-            db, c, actor, force_admin=bool(body and body.force_admin)
-        )
+        return review_svc.acquire_lock(db, c, actor, force_admin=bool(body and body.force_admin))
     except review_svc.ReviewLockError as e:
         raise HTTPException(409, str(e)) from e
 
@@ -506,9 +502,7 @@ def audit_logs(
     db: Session = Depends(get_db),
     _: User = Depends(intake_roles),
 ) -> list[dict]:
-    return review_svc.list_audit_logs(
-        db, action=action, entity_type=entity_type, limit=limit
-    )
+    return review_svc.list_audit_logs(db, action=action, entity_type=entity_type, limit=limit)
 
 
 # ---------- submission manager & konfirmasi panitia (Phase 7) ----------
@@ -677,9 +671,7 @@ def mark_batch_as_pending(
     batch = db.get(SubmissionBatch, batch_id)
     if batch is None:
         raise HTTPException(404, "submission batch not found")
-    items = list(
-        db.scalars(select(SubmissionItem).where(SubmissionItem.batch_id == batch_id))
-    )
+    items = list(db.scalars(select(SubmissionItem).where(SubmissionItem.batch_id == batch_id)))
     cids = [it.candidate_id for it in items]
     cands = (
         {c.id: c for c in db.scalars(select(Candidate).where(Candidate.id.in_(cids)))}

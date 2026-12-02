@@ -109,7 +109,10 @@ def fail(
     else:
         job.status = JobStatus.QUEUED.value
         cap = min(MAX_RETRY_DELAY_SECONDS, get_settings().job_max_retry_delay_seconds)
-        delay = min(cap, retry_delay_seconds * 2 ** max(0, job.attempts - 1))
+        # Panggilan dari WorkerPool sudah menerima delay dari RetryPolicy (sudah eksponensial).
+        # Jangan mengkuadratkan lagi: 30s -> 60s -> 120s, bukan 30s -> 120s -> 480s.
+        # delay <= 0 berarti "retry segera" dan dipertahankan apa adanya.
+        delay = 0 if retry_delay_seconds <= 0 else min(cap, retry_delay_seconds)
         job.run_after = utcnow() + timedelta(seconds=delay)
     db.commit()
     return True

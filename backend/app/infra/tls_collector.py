@@ -90,9 +90,7 @@ def collect_tls(
             url, allowed_ports=st.crawler_allowed_ports, resolver=resolver
         )
     except SSRFBlockedError as e:
-        return TlsReport(
-            host=norm.host, fetch_status="ssrf_blocked", raw_ref=url, error=str(e)
-        )
+        return TlsReport(host=norm.host, fetch_status="ssrf_blocked", raw_ref=url, error=str(e))
     except DNSResolutionError as e:
         return TlsReport(host=norm.host, fetch_status="dns_error", raw_ref=url, error=str(e))
 

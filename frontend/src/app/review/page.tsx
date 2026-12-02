@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  changeCandidateStatus,
   fetchCandidateDetail,
   fetchCandidates,
   fetchCandidateScreenshotBlob,
@@ -133,9 +134,16 @@ function ReviewWorkbench() {
 
   // Review Action state
   const [reasonOrNotes, setReasonOrNotes] = useState("");
+  const [targetStatus, setTargetStatus] = useState("REVIEWED");
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (detail?.candidate.status) {
+      setTargetStatus(detail.candidate.status);
+    }
+  }, [detail?.candidate.id, detail?.candidate.status]);
 
   const loadCandidates = useCallback(async () => {
     if (!token || !user || user.role === "submitter") {
@@ -279,6 +287,36 @@ function ReviewWorkbench() {
       await Promise.all([loadCandidates(), loadDetail(detail.candidate.id)]);
     } catch (err) {
       setActionError(err instanceof ApiError ? err.detail : "Gagal menyimpan hasil review.");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleChangeStatus = async () => {
+    if (!detail) return;
+    const text = reasonOrNotes.trim();
+    if (targetStatus === "REJECTED" && text.length < 3) {
+      setActionError("Alasan penolakan wajib diisi minimal 3 karakter untuk status REJECTED.");
+      return;
+    }
+
+    setActionBusy(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const prevStatus = detail.candidate.status;
+      const updated = await changeCandidateStatus(token, detail.candidate.id, {
+        status: targetStatus,
+        reason: text || undefined,
+        expected_version: detail.candidate.version,
+      });
+      setReasonOrNotes("");
+      setActionSuccess(
+        `Status berhasil diubah (${prevStatus} → ${updated.status}).`
+      );
+      await Promise.all([loadCandidates(), loadDetail(detail.candidate.id)]);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.detail : "Gagal mengubah status kandidat.");
     } finally {
       setActionBusy(false);
     }
@@ -583,10 +621,13 @@ function ReviewWorkbench() {
                     <button
                       type="button"
                       onClick={() => void handleReview("approve")}
-                      disabled={actionBusy || detail.candidate.status !== "EVIDENCE_READY"}
+                      disabled={
+                        actionBusy ||
+                        !["ANALYZED", "EVIDENCE_READY"].includes(detail.candidate.status)
+                      }
                       title={
-                        detail.candidate.status !== "EVIDENCE_READY"
-                          ? "Approve hanya tersedia untuk kandidat berstatus EVIDENCE_READY"
+                        !["ANALYZED", "EVIDENCE_READY"].includes(detail.candidate.status)
+                          ? "Approve hanya tersedia untuk kandidat berstatus ANALYZED atau EVIDENCE_READY"
                           : "Approve internal -> REVIEWED (bukan ACCEPTED panitia)"
                       }
                       className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#80FF9A]/60 bg-[#80FF9A]/15 px-3.5 py-1.5 font-display text-xs font-bold text-[#80FF9A] transition hover:bg-[#80FF9A]/25 disabled:cursor-not-allowed disabled:opacity-40"
@@ -630,6 +671,37 @@ function ReviewWorkbench() {
                     >
                       <XCircle className="h-3.5 w-3.5" />
                       Tolak Kandidat
+                    </button>
+                  </div>
+
+                  {/* Direct status override for reviewer/admin */}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[#3B4A45]/70 pt-3">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-[#84948E]">
+                      Ubah Status:
+                    </span>
+                    <select
+                      value={targetStatus}
+                      onChange={(e) => setTargetStatus(e.target.value)}
+                      disabled={actionBusy || detail.candidate.status === "ACCEPTED"}
+                      className="rounded-[4px] border border-[#3B4A45] bg-[#111415] px-2.5 py-1.5 font-mono text-xs text-[#E1E3E4] outline-none focus:border-[#4FFFDC] disabled:opacity-45"
+                    >
+                      <option value="DISCOVERED">DISCOVERED</option>
+                      <option value="ANALYZED">ANALYZED</option>
+                      <option value="EVIDENCE_READY">EVIDENCE_READY</option>
+                      <option value="REVIEWED">REVIEWED</option>
+                      <option value="REJECTED">REJECTED</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void handleChangeStatus()}
+                      disabled={
+                        actionBusy ||
+                        detail.candidate.status === "ACCEPTED" ||
+                        targetStatus === detail.candidate.status
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#4FFFDC]/60 bg-[#4FFFDC]/15 px-3 py-1.5 font-display text-xs font-bold text-[#4FFFDC] transition hover:bg-[#4FFFDC]/25 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Simpan Status
                     </button>
                   </div>
 

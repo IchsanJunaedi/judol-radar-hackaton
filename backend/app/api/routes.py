@@ -714,6 +714,35 @@ def review_candidate(
     }
 
 
+class StatusChangeIn(BaseModel):
+    status: CandidateStatus
+    reason: str | None = Field(default=None, max_length=2000)
+    expected_version: int | None = None
+
+
+@router.post("/candidates/{cid}/status", response_model=CandidateOut)
+def change_candidate_status_endpoint(
+    cid: int,
+    body: StatusChangeIn,
+    db: Session = Depends(get_db),
+    actor: User = Depends(intake_roles),
+) -> Candidate:
+    c = _get_candidate_or_404(db, cid)
+    try:
+        return review_svc.change_candidate_status(
+            db,
+            c,
+            actor,
+            target_status=body.status,
+            reason=body.reason,
+            expected_version=body.expected_version,
+        )
+    except (review_svc.ReviewLockError, review_svc.ReviewConflictError) as e:
+        raise HTTPException(409, str(e)) from e
+    except review_svc.ReviewValidationError as e:
+        raise HTTPException(422, str(e)) from e
+
+
 @router.get("/metrics")
 def dashboard_metrics(
     db: Session = Depends(get_db),

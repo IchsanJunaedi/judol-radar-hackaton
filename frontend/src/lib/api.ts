@@ -247,6 +247,20 @@ export const submitReview = (
     body: JSON.stringify(payload),
   });
 
+export const changeCandidateStatus = (
+  token: string,
+  id: number,
+  payload: {
+    status: string;
+    reason?: string;
+    expected_version?: number;
+  }
+) =>
+  apiRequest<Candidate>(`/api/candidates/${id}/status`, token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
 // ---------- Submissions & Committee Confirmation ----------
 export const fetchSubmissionQueue = (token: string, limit = 100) =>
   apiRequest<SubmissionQueueResponse>(`/api/submissions/queue?limit=${limit}`, token);

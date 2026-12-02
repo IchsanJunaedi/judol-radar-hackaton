@@ -257,6 +257,7 @@ def test_build_default_registry_registers_all_adapters():
         "urlhaus",
         "searxng",
         "provider_discovery",
+        "twitter_x",
         "brave_search",
         "google_cse",
     }

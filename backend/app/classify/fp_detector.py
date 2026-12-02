@@ -14,6 +14,10 @@ class FalsePositiveKind(StrEnum):
     FORUM_DISCUSSION = "forum_discussion"
     REVIEW_ANALYSIS = "review_analysis"
     AD_PUBLISHER = "ad_publisher"
+    # Bukan false positive skor: sinyal bahwa situs institusi tampak disusupi konten judol
+    # oleh pihak ketiga (SEO-hijack/defacement), sehingga kemungkinan besar domain KORBAN,
+    # bukan operator. Dipisahkan agar tidak disalahartikan sebagai "bukan kandidat judol".
+    HIJACK_VICTIM = "hijack_victim"
 
 
 @dataclass(frozen=True)
@@ -104,6 +108,38 @@ _REVIEW_RESEARCH_KEYWORDS = (
 
 _WORD_CACHE: dict[str, re.Pattern[str]] = {}
 
+# Frasa khas konten judol tersuntik (dipakai deteksi korban hijack, bukan penalti skor).
+_INJECTION_HINTS = re.compile(
+    r"(?:"
+    r"slot\s*gacor|slot\s*online|situs\s*slot|link\s*alternatif|"
+    r"rtp\s*(?:live|slot)|maxwin|scatter\s*hitam|bandar\s*togel|"
+    r"deposit\s*(?:pulsa|dana|ovo|gopay|qris)|bonus\s*new\s*member"
+    r")",
+    re.IGNORECASE,
+)
+
+# Frasa inti operator judol untuk membedakan "halaman operator" dari "halaman yang memuat iklan".
+_CORE_OPERATOR_PHRASES: tuple[str, ...] = (
+    "slot gacor",
+    "situs slot",
+    "slot online",
+    "daftar slot",
+    "bandar togel",
+    "togel online",
+    "rtp live",
+    "rtp slot",
+    "maxwin",
+    "link alternatif",
+    "deposit pulsa",
+    "deposit dana",
+    "deposit qris",
+    "bonus new member",
+    "live casino",
+    "sbobet",
+    "poker online",
+    "scatter hitam",
+)
+
 
 def _has_phrase(phrase: str, text_lower: str) -> bool:
     pat = _WORD_CACHE.get(phrase)
@@ -124,6 +160,88 @@ def _has_operator_form(parsed: ParsedPage) -> bool:
         if any(k in n for n in names for k in op_fields):
             return True
     return False
+
+
+def _has_core_gambling_content(parsed: ParsedPage) -> bool:
+    """True bila halaman memuat beberapa tanda inti operator judol, bukan sekadar kata lewat.
+
+    Ambang 2 frasa berbeda dipakai agar satu kalimat iklan ("main slot gacor") tidak cukup,
+    sementara landing page operator (slot gacor + RTP + deposit + link alternatif) jelas lolos.
+    """
+    text_lower = f"{parsed.title} {parsed.meta_description} {parsed.visible_text}".lower()
+    hits = {p for p in _CORE_OPERATOR_PHRASES if _has_phrase(p, text_lower)}
+    return len(hits) >= 2
+
+
+_BUSINESS_HIJACK_PATH_RE = re.compile(
+    r"^/(?:pricing|blog|news|artikel|article|about|contact|services|product|products|"
+    r"wp-content|wp-includes|storage|uploads)(?:/|$)",
+    re.IGNORECASE,
+)
+_GAMBLING_DOMAIN_TOKEN_RE = re.compile(
+    r"(?:slot|togel|toto|casino|judi|gacor|maxwin|jackpot|bet|poker|4d|77|88|99)",
+    re.IGNORECASE,
+)
+
+
+def detect_institutional_victim(parsed: ParsedPage) -> FalsePositiveSignal | None:
+    """Deteksi domain institusi atau situs bisnis yang disusupi konten judol (SEO-hijack).
+
+    Ciri SEO-hijack/defacement: domain institusi resmi, atau subpath CMS/bisnis umum
+    (/pricing, /blog, /wp-content, dll.) pada domain non-judol tanpa form operator.
+    Fungsi ini sengaja dipisah dari `detect_false_positives`: hijack bukan alasan untuk
+    menurunkan skor, melainkan mengganti label dari "operator diduga" menjadi "domain korban".
+    """
+    host = (parsed.base_host or "").lower()
+    reg = (parsed.base_registrable_domain or "").lower()
+    operator_form = _has_operator_form(parsed)
+    hidden_text = (parsed.hidden_text or "").lower()
+    origin_text = f"{parsed.title} {parsed.meta_description} {parsed.visible_text}".lower()
+    injection_source = hidden_text if _INJECTION_HINTS.search(hidden_text) else ""
+    injected_text = _INJECTION_HINTS.search(origin_text) or injection_source
+
+    if any(host.endswith(sfx) for sfx in _EDU_GOV_SUFFIXES):
+        if not operator_form and not injected_text:
+            return None
+        parts: list[str] = []
+        if operator_form:
+            parts.append("form login/deposit operator")
+        if injected_text:
+            parts.append(
+                "konten judol tersuntik dan disembunyikan CSS"
+                if injection_source
+                else "konten judol tersuntik"
+            )
+        return FalsePositiveSignal(
+            kind=FalsePositiveKind.HIJACK_VICTIM,
+            penalty=0.0,
+            evidence=f"domain institusi {host} dengan {', '.join(parts)}",
+            description=(
+                "Domain institusi tampak disusupi konten/form judol oleh pihak ketiga "
+                "(indikasi SEO-hijack atau defacement) — domain diduga KORBAN, bukan operator"
+            ),
+        )
+
+    # Situs bisnis/CMS yang disusupi di subpath (/pricing, /blog/...) tanpa form operator.
+    from urllib.parse import urlsplit
+
+    path = urlsplit(parsed.base_url).path or "/"
+    if (
+        not operator_form
+        and injected_text
+        and not _GAMBLING_DOMAIN_TOKEN_RE.search(reg or host)
+        and _BUSINESS_HIJACK_PATH_RE.search(path)
+    ):
+        return FalsePositiveSignal(
+            kind=FalsePositiveKind.HIJACK_VICTIM,
+            penalty=0.0,
+            evidence=f"subpath {path} pada {host} berisi konten judol tanpa form operator",
+            description=(
+                "Subpath bisnis/CMS tampak disusupi konten judol (indikasi SEO-hijack) — "
+                "domain diduga KORBAN, bukan operator"
+            ),
+        )
+    return None
 
 
 def detect_false_positives(
@@ -200,8 +318,18 @@ def detect_false_positives(
             )
         )
 
-    # 6. Situs penayang iklan (publisher != operator judol)
-    if ad_report is not None and ad_report.publisher_likely and not _has_operator_form(parsed):
+    # 6. Situs penayang iklan (publisher != operator judol).
+    #
+    # Penalti hanya berlaku bila halaman TIDAK menunjukkan ciri operator sama sekali. Situs
+    # judol hampir selalu memuat ad network/popunder pada landing page-nya, jadi keberadaan
+    # iklan saja tidak boleh menetralkan bukti operator (audit P0 #4). Halaman yang punya
+    # form operator atau kumpulan kata kunci inti tetap dinilai sebagai operator.
+    if (
+        ad_report is not None
+        and ad_report.publisher_likely
+        and not _has_operator_form(parsed)
+        and not _has_core_gambling_content(parsed)
+    ):
         signals.append(
             FalsePositiveSignal(
                 kind=FalsePositiveKind.AD_PUBLISHER,

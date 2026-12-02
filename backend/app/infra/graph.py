@@ -314,14 +314,33 @@ class InfraGraph:
         domain: str,
         *,
         skip_nodes: set[NodeKey] | None = None,
+        shared_asns: frozenset[str] | None = None,
+        shared_ns_patterns: tuple[str, ...] | None = None,
+        max_cert_san_fanout: int | None = None,
     ) -> list[RelatedDomainLead]:
-        """Temukan domain lain yang berbagi IP, NS, atau Certificate dengan domain target."""
+        """Temukan domain lain yang berbagi IP, NS, atau Certificate dengan domain target.
+
+        Secara default memakai skip-list yang sama dengan `ExpansionController` (CDN/shared
+        hosting/nameserver publik), agar reviewer tidak dibanjiri domain tak terkait yang
+        hanya berbagi DNS parking (audit P1 #11). Impor lokal mencegah import cycle.
+        """
+        from app.infra.expansion import (
+            DEFAULT_SHARED_ASNS,
+            DEFAULT_SHARED_NS_PATTERNS,
+            check_skip_infra_node,
+        )
+
         norm = _norm_host(domain) or domain.strip().lower()
         start: NodeKey = (NodeType.DOMAIN.value, norm)
         if start not in self.g:
             return []
 
         skipped = skip_nodes or set()
+        asns = DEFAULT_SHARED_ASNS if shared_asns is None else shared_asns
+        ns_patterns = (
+            DEFAULT_SHARED_NS_PATTERNS if shared_ns_patterns is None else shared_ns_patterns
+        )
+        cert_fanout = 20 if max_cert_san_fanout is None else max_cert_san_fanout
         shared_by_domain: dict[str, set[NodeKey]] = {}
 
         for pivot in self.neighbors_undirected(NodeType.DOMAIN, norm):
@@ -333,6 +352,16 @@ class InfraGraph:
                 NodeType.NAMESERVER.value,
                 NodeType.CERTIFICATE.value,
             ):
+                should_skip, _reason = check_skip_infra_node(
+                    self,
+                    pivot_type,
+                    pivot_val,
+                    shared_asns=asns,
+                    shared_ns_patterns=ns_patterns,
+                    max_cert_san_fanout=cert_fanout,
+                )
+                if should_skip:
+                    continue
                 for other_dom in self.domains_for_infra_node(pivot_type, pivot_val):
                     if other_dom != norm:
                         shared_by_domain.setdefault(other_dom, set()).add(pivot)
@@ -341,9 +370,7 @@ class InfraGraph:
 
         leads = [
             RelatedDomainLead(domain=d, shared_nodes=tuple(sorted(nodes)))
-            for d, nodes in sorted(
-                shared_by_domain.items(), key=lambda kv: (-len(kv[1]), kv[0])
-            )
+            for d, nodes in sorted(shared_by_domain.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         ]
         return leads
 

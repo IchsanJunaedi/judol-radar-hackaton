@@ -162,9 +162,7 @@ class QuotaManager:
         with self._lock:
             now = self._now()
             st = self._get_or_rollover_locked(source, now)
-            remaining = (
-                None if st.daily_limit is None else max(0, st.daily_limit - st.used_today)
-            )
+            remaining = None if st.daily_limit is None else max(0, st.daily_limit - st.used_today)
             return {
                 "day": st.day_key,
                 "used_today": st.used_today,

@@ -82,7 +82,11 @@ class BatchSummary:
     created: int = 0
     duplicates: int = 0
     invalid: int = 0
+    # Target yang sengaja tidak dijadikan kandidat karena jelas bukan operator (vendor,
+    # media, regulator, platform). Bukan error: disaring sebelum intake.
+    filtered_noise: int = 0
     invalid_samples: list[dict] = field(default_factory=list)
+    noise_samples: list[dict] = field(default_factory=list)
 
 
 def ingest_many(

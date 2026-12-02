@@ -174,6 +174,7 @@ export interface DiscoveryRunReport {
   created: number;
   duplicates: number;
   invalid: number;
+  filtered_noise?: number;
   invalid_samples: { input: string; reason: string }[];
   raw_ref: string | null;
   error: string | null;
@@ -186,6 +187,7 @@ export interface IntakeBatchSummary {
   created: number;
   duplicates: number;
   invalid: number;
+  filtered_noise?: number;
   invalid_samples: { input: string; reason: string }[];
 }
 
@@ -249,4 +251,81 @@ export interface AuditLogEntry {
   entity_type: string;
   entity_id: number | null;
   detail: Record<string, unknown> | null;
+}
+
+export interface DiscoveryLiveRun {
+  id: number;
+  ts: string;
+  source: string | null;
+  query?: string | null;
+  fetch_status?: string;
+  discovered?: number;
+  created?: number;
+  duplicates?: number;
+  filtered_noise?: number;
+  error?: string | null;
+}
+
+export interface DiscoveryLiveCrawl {
+  id: number;
+  candidate_id: number;
+  host: string;
+  url: string;
+  status_code: number | null;
+  fetch_status: string;
+  engine: string;
+  elapsed_ms: number;
+  risk_score: number | null;
+  candidate_status: string;
+  created_at: string;
+}
+
+export interface DiscoveryLiveStatus {
+  auto_interval_seconds: number;
+  auto_sources: string[];
+  rotation_providers: string[];
+  next_provider: string | null;
+  active_discovery_jobs: Array<{
+    id: number;
+    status: string;
+    payload: Record<string, unknown>;
+    created_at: string;
+  }>;
+  active_crawls: Array<{
+    job_id: number;
+    candidate_id: number | null;
+    host: string;
+    url: string;
+    worker: string | null;
+  }>;
+  recent_crawls: DiscoveryLiveCrawl[];
+  job_queue: {
+    queued: number;
+    running: number;
+    done: number;
+    failed: number;
+  };
+  evidence_ready_count: number;
+  recent_runs: DiscoveryLiveRun[];
+}
+
+export interface TwitterResultItem {
+  observation_id: number;
+  candidate_id: number;
+  host: string;
+  first_url: string;
+  status: string;
+  risk_score: number | null;
+  username: string;
+  tweet_url: string | null;
+  was_duplicate: boolean;
+  observed_at: string;
+}
+
+export interface TwitterResultsResponse {
+  total_links: number;
+  unique_candidates: number;
+  total_accounts: number;
+  evidence_ready_count: number;
+  items: TwitterResultItem[];
 }

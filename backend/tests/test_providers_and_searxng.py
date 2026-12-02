@@ -113,3 +113,42 @@ def test_provider_fingerprint_technical_vs_news_fp():
     cls_news = classify_page(parsed_news, provider_report=rep_news)
     assert cls_news.suspected_operator is False
     assert cls_news.risk_score < cls_op.risk_score
+
+
+def test_vendor_anchor_link_is_not_a_technical_fingerprint():
+    """Regresi P1 #9: artikel review yang menautkan situs vendor bukan bukti integrasi."""
+    html = """
+    <html><head><title>Review industri iGaming</title></head><body>
+      <p>Artikel ulasan. Sumber: <a href="https://www.pragmaticplay.com/en/">Pragmatic Play</a>
+      dan <a href="https://www.pgsoft-games.com/">PG Soft</a>.</p>
+    </body></html>
+    """
+    parsed = parse_html(html, "https://industri-review.example.com/")
+    rep = analyze_provider_fingerprints(parsed, raw_html=html)
+    # Tidak ada iframe/script provider yang benar-benar dimuat halaman.
+    assert rep.technical_match_count == 0
+    # Sebutan merek di teks tetap boleh terdeteksi, tetapi hanya sebagai sinyal konten
+    # berkeyakinan rendah — bukan fingerprint teknis.
+    assert all(not m.technical_hits for m in rep.matches)
+    assert all(m.confidence == "low" for m in rep.matches)
+
+
+def test_loaded_provider_iframe_is_a_technical_fingerprint():
+    html = """
+    <html><head><title>DEWA77</title></head><body>
+      <iframe src="https://demogamesfree.pragmaticplay.net/gs2c/html5Game.do?symbol=vs20olympgate">
+      </iframe>
+    </body></html>
+    """
+    parsed = parse_html(html, "https://dewa77.xyz/")
+    rep = analyze_provider_fingerprints(parsed, raw_html=html)
+    assert rep.technical_match_count >= 1
+    assert rep.highest_confidence == "high"
+
+
+
+def test_resolve_provider_rejects_substring_alias():
+    """Regresi P1 #14: query satu huruf tidak boleh memicu banyak provider."""
+    assert resolve_provider("o") == []
+    assert resolve_provider("soft") == []
+    assert [p.slug for p in resolve_provider("pgsoft")] == ["pg_soft"]

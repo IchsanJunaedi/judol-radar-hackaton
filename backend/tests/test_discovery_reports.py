@@ -218,9 +218,7 @@ def test_discovery_api_routes_unit_with_mocked_deps(monkeypatch):
     monkeypatch.setattr(intake_service, "ingest", fake_ingest)
     monkeypatch.setattr(auth_service, "audit", lambda *a, **kw: None)
 
-    crtsh_fixture = [
-        {"id": 501, "name_value": "*.slot-api.example.com\npromo.slot-api.example.com"}
-    ]
+    crtsh_fixture = [{"id": 501, "name_value": "*.slot-api.com\npromo.slot-api.com"}]
     transport = httpx.MockTransport(lambda req: httpx.Response(200, json=crtsh_fixture))
     http_client = httpx.Client(transport=transport)
     registry = build_default_registry(
@@ -246,6 +244,7 @@ def test_discovery_api_routes_unit_with_mocked_deps(monkeypatch):
             "urlhaus",
             "searxng",
             "provider_discovery",
+            "twitter_x",
             "brave_search",
             "google_cse",
         }
@@ -266,7 +265,7 @@ def test_discovery_api_routes_unit_with_mocked_deps(monkeypatch):
         res_comm = client.post(
             "/api/community/submit",
             json={
-                "urls": ["slot-api.example.com", "baru.example.org", "127.0.0.1"],
+                "urls": ["slot-api.com", "baru.example.org", "127.0.0.1"],
                 "reporter": "relawan-x",
             },
         )

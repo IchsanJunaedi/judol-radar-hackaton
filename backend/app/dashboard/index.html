@@ -215,6 +215,81 @@
       });
     }
 
+    function renderReviewSummary(s) {
+      if (!s) return "";
+      const rows = [];
+      const confClass = (c) => c === "high" ? "high" : (c === "medium" ? "med" : "low");
+
+      // Provider fingerprint: sinyal bukti terkuat bila bersifat teknis (high confidence).
+      const provs = s.providers || [];
+      rows.push(`<div class="section"><h3>Provider Fingerprint (${provs.length})</h3>` +
+        (provs.length ? `<table><thead><tr><th>Provider</th><th>Confidence</th><th>Bukti teknis</th><th>Penyebutan konten</th></tr></thead><tbody>` +
+          provs.map((p) => `<tr><td>${esc(p.name)}</td>
+            <td><span class="badge ${confClass(p.confidence)}">${esc(p.confidence)}</span></td>
+            <td>${esc((p.technical_hits || []).join(", ") || "-")}</td>
+            <td>${esc((p.content_hits || []).join(", ") || "-")}</td></tr>`).join("") +
+          `</tbody></table>` : `<div class="subtitle">Tidak terdeteksi provider game yang dimuat halaman.</div>`) +
+        `</div>`);
+
+      // Status penilaian: hijack victim vs operator vs false positive.
+      const flags = [];
+      if (s.possible_hijack_victim) flags.push('<span class="badge med">DUGAAN KORBAN HIJACK</span>');
+      if (s.suspected_operator) flags.push('<span class="badge high">DUGAAN OPERATOR</span>');
+      if (s.likely_false_positive) flags.push('<span class="badge low">KEMUNGKINAN FALSE POSITIVE</span>');
+      if (flags.length) {
+        rows.push(`<div class="section"><h3>Penilaian Otomatis (bukan keputusan)</h3>${flags.join(" ")}
+          <div class="subtitle" style="margin-top:6px;">Label ini hanya prioritas investigasi; keputusan akhir tetap reviewer.</div></div>`);
+      }
+
+      // Redirect final: ciri khas judol adalah lompatan lintas domain.
+      const r = s.redirect;
+      if (r && (r.final_url || r.crossed_registrable_domain)) {
+        rows.push(`<div class="section"><h3>Redirect</h3><table><tbody>
+          <tr><th>URL awal</th><td>${esc(r.initial_url || "-")}</td></tr>
+          <tr><th>URL final</th><td><strong>${esc(r.final_url || "-")}</strong></td></tr>
+          <tr><th>Jumlah hop</th><td>${esc(r.hop_count ?? "-")}</td></tr>
+          <tr><th>Lintas domain</th><td>${r.crossed_registrable_domain ? "Ya" : "Tidak"} ${esc((r.domains_visited || []).join(" → ") || "")}</td></tr>
+          ${r.meta_refresh_url ? `<tr><th>Meta refresh</th><td>${esc(r.meta_refresh_url)}</td></tr>` : ""}
+        </tbody></table></div>`);
+      }
+
+      // RDAP: registrar & umur domain = indikator domain murah/baru.
+      const rd = s.rdap;
+      if (rd) {
+        rows.push(`<div class="section"><h3>RDAP (Registrasi Domain)</h3><table><tbody>
+          <tr><th>Registrar</th><td>${esc(rd.registrar || "-")}</td></tr>
+          <tr><th>Terdaftar</th><td>${esc(rd.registered_at || "-")}</td></tr>
+          <tr><th>Kedaluwarsa</th><td>${esc(rd.expires_at || "-")}</td></tr>
+          <tr><th>Status</th><td>${esc((rd.statuses || []).join(", ") || "-")}</td></tr>
+          <tr><th>Nameserver</th><td>${esc((rd.nameservers || []).join(", ") || "-")}</td></tr>
+          <tr><th>Status ambil</th><td>${esc(rd.fetch_status || "-")}</td></tr>
+        </tbody></table></div>`);
+      }
+
+      // DNS & TLS ringkas.
+      const dns = s.dns, tls = s.tls;
+      if (dns || tls) {
+        rows.push(`<div class="section"><h3>DNS &amp; TLS</h3><table><tbody>
+          ${dns ? `<tr><th>IP (A)</th><td>${esc((dns.a || []).join(", ") || "-")}</td></tr>
+          <tr><th>Nameserver</th><td>${esc((dns.ns || []).join(", ") || "-")}</td></tr>
+          <tr><th>CNAME</th><td>${esc((dns.cname || []).join(", ") || "-")}</td></tr>` : ""}
+          ${tls ? `<tr><th>Sertifikat</th><td>${esc(tls.issuer_cn || tls.issuer_org || "-")} (exp ${esc(tls.not_after || "-")})</td></tr>
+          <tr><th>SAN</th><td>${esc((tls.san_domains || []).join(", ") || "-")}</td></tr>
+          <tr><th>SHA-256 cert</th><td style="word-break:break-all;">${esc(tls.sha256_fingerprint || "-")}</td></tr>` : ""}
+        </tbody></table></div>`);
+      }
+
+      // Analisis iklan pasif.
+      const ads = [...(s.ad_network_domains || [])];
+      if (ads.length || (s.ad_landing_leads || []).length) {
+        rows.push(`<div class="section"><h3>Analisis Iklan Pasif</h3>
+          <div class="subtitle" style="margin-bottom:6px;">Penayang iklan belum tentu operator; landing page diuji terpisah.</div>
+          <pre>${esc(JSON.stringify({ ad_network_domains: s.ad_network_domains, landing_leads: s.ad_landing_leads }, null, 2))}</pre></div>`);
+      }
+
+      return rows.join("");
+    }
+
     async function loadDetail(cid) {
       state.selectedId = cid;
       const d = await api(`/api/candidates/${cid}/detail`);
@@ -252,6 +327,8 @@
           <h3>Alasan Skor &amp; Indikator (Prioritas Investigasi)</h3>
           <ul class="reasons">${reasons.length ? reasons.map((r) => `<li>${esc(r)}</li>`).join("") : "<li>Belum ada evidence klasifikasi.</li>"}</ul>
         </div>
+
+        ${renderReviewSummary(d.review_summary)}
 
         ${d.screenshot_url ? `<div class="section"><h3>Screenshot</h3><img class="screenshot" id="shotImg" alt="Screenshot kandidat" /></div>` : ""}
 

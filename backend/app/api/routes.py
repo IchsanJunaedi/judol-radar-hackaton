@@ -8,12 +8,26 @@ from sqlalchemy.orm import Session
 
 from app.auth import service as auth
 from app.auth.deps import current_user, require_roles
+from app.core.config import get_settings
 from app.core.monitoring import get_runtime_monitor
 from app.core.normalize import InvalidTarget
-from app.core.status import SUBMITTER_VISIBLE
-from app.db.models import Candidate, Review, Role, SubmissionBatch, SubmissionItem, User
+from app.core.status import SUBMITTER_VISIBLE, CandidateStatus
+from app.db.models import (
+    AuditLog,
+    Candidate,
+    CrawlRun,
+    Job,
+    JobStatus,
+    Observation,
+    Review,
+    Role,
+    SubmissionBatch,
+    SubmissionItem,
+    User,
+)
 from app.db.session import get_db
 from app.discovery import (
+    DISCOVERY_JOB,
     DiscoveryRunner,
     ReportParseError,
     SourceRegistry,
@@ -23,6 +37,7 @@ from app.discovery import (
     parse_public_report,
 )
 from app.intake import service as intake
+from app.providers.registry import PROVIDER_REGISTRY
 from app.queue import jobs
 from app.review import service as review_svc
 from app.submission import service as sub_svc
@@ -264,6 +279,186 @@ def list_discovery_sources(
     return registry.all_statuses()
 
 
+@router.get("/discovery/live-status")
+def discovery_live_status(
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> dict:
+    st = get_settings()
+    active_jobs = list(
+        db.scalars(
+            select(Job)
+            .where(
+                Job.kind == DISCOVERY_JOB,
+                Job.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value]),
+            )
+            .order_by(Job.id.desc())
+            .limit(5)
+        )
+    )
+    recent_audits = list(
+        db.scalars(
+            select(AuditLog)
+            .where(AuditLog.action == "discovery.run")
+            .order_by(AuditLog.id.desc())
+            .limit(12)
+        )
+    )
+    evidence_ready = (
+        db.scalar(
+            select(func.count())
+            .select_from(Candidate)
+            .where(Candidate.status == CandidateStatus.EVIDENCE_READY.value)
+        )
+        or 0
+    )
+    running_crawl_jobs = list(
+        db.scalars(
+            select(Job)
+            .where(Job.kind == intake.ANALYZE_JOB, Job.status == JobStatus.RUNNING.value)
+            .order_by(Job.id.desc())
+            .limit(5)
+        )
+    )
+    active_cids = [
+        j.payload.get("candidate_id")
+        for j in running_crawl_jobs
+        if isinstance(j.payload, dict) and isinstance(j.payload.get("candidate_id"), int)
+    ]
+    cand_map = (
+        {c.id: c for c in db.scalars(select(Candidate).where(Candidate.id.in_(active_cids)))}
+        if active_cids
+        else {}
+    )
+    active_crawls = [
+        {
+            "job_id": j.id,
+            "candidate_id": cid,
+            "host": cand_map[cid].host if cid in cand_map else f"candidate#{cid}",
+            "url": cand_map[cid].first_url if cid in cand_map else "",
+            "worker": j.locked_by,
+        }
+        for j in running_crawl_jobs
+        for cid in [j.payload.get("candidate_id") if isinstance(j.payload, dict) else None]
+    ]
+    recent_crawl_rows = db.execute(
+        select(CrawlRun, Candidate)
+        .join(Candidate, Candidate.id == CrawlRun.candidate_id)
+        .order_by(CrawlRun.id.desc())
+        .limit(8)
+    ).all()
+    provider_names = [p.display_name for p in PROVIDER_REGISTRY]
+    last_q = next(
+        ((a.detail or {}).get("query") for a in recent_audits if (a.detail or {}).get("query")),
+        None,
+    )
+    if last_q in provider_names:
+        next_provider = provider_names[(provider_names.index(last_q) + 1) % len(provider_names)]
+    else:
+        next_provider = provider_names[0] if provider_names else None
+
+    return {
+        "auto_interval_seconds": st.discovery_auto_interval_seconds,
+        "auto_sources": [s.strip() for s in st.discovery_auto_sources.split(",") if s.strip()],
+        "rotation_providers": provider_names,
+        "next_provider": next_provider,
+        "active_discovery_jobs": [
+            {
+                "id": j.id,
+                "status": j.status,
+                "payload": j.payload,
+                "created_at": j.created_at.isoformat(),
+            }
+            for j in active_jobs
+        ],
+        "active_crawls": active_crawls,
+        "recent_crawls": [
+            {
+                "id": cr.id,
+                "candidate_id": c.id,
+                "host": c.host,
+                "url": cr.final_url or cr.url,
+                "status_code": cr.status_code,
+                "fetch_status": cr.fetch_status,
+                "engine": cr.engine,
+                "elapsed_ms": cr.elapsed_ms,
+                "risk_score": c.risk_score,
+                "candidate_status": c.status,
+                "created_at": cr.created_at.isoformat(),
+            }
+            for cr, c in recent_crawl_rows
+        ],
+        "job_queue": jobs.stats(db),
+        "evidence_ready_count": evidence_ready,
+        "recent_runs": [
+            {
+                "id": a.id,
+                "ts": a.ts.isoformat(),
+                "source": a.entity_id,
+                **(a.detail or {}),
+            }
+            for a in recent_audits
+        ],
+    }
+
+
+@router.get("/discovery/twitter-results")
+def list_twitter_results(
+    limit: int = 200,
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> dict:
+    """Daftar link & akun X hasil source `twitter_x` (kandidat tetap masuk alur /review)."""
+    import re
+
+    capped = max(1, min(limit, 500))
+    rows = db.execute(
+        select(Observation, Candidate)
+        .join(Candidate, Candidate.id == Observation.candidate_id)
+        .where(Observation.source == "twitter_x")
+        .order_by(Observation.id.desc())
+        .limit(capped)
+    ).all()
+
+    uname_re = re.compile(r"https?://(?:x|twitter)\.com/([^/]+)/status/", re.IGNORECASE)
+    items: list[dict] = []
+    accounts: set[str] = set()
+    evidence_ready = 0
+    seen_cids: set[int] = set()
+
+    for obs, cand in rows:
+        m = uname_re.search(obs.raw_ref or "")
+        username = m.group(1) if m else "-"
+        if username != "-":
+            accounts.add(username.lower())
+        if cand.id not in seen_cids:
+            seen_cids.add(cand.id)
+            if cand.status == CandidateStatus.EVIDENCE_READY.value:
+                evidence_ready += 1
+        items.append(
+            {
+                "observation_id": obs.id,
+                "candidate_id": cand.id,
+                "host": cand.host,
+                "first_url": cand.first_url,
+                "status": cand.status,
+                "risk_score": cand.risk_score,
+                "username": username,
+                "tweet_url": obs.raw_ref,
+                "was_duplicate": obs.was_duplicate,
+                "observed_at": obs.observed_at.isoformat(),
+            }
+        )
+
+    return {
+        "total_links": len(items),
+        "unique_candidates": len(seen_cids),
+        "total_accounts": len(accounts),
+        "evidence_ready_count": evidence_ready,
+        "items": items,
+    }
+
+
 @router.post("/discovery/run")
 def run_discovery_source(
     body: DiscoveryRunIn,
@@ -276,9 +471,7 @@ def run_discovery_source(
     except KeyError as e:
         raise HTTPException(404, f"unknown discovery source: {body.source}") from e
     runner = DiscoveryRunner(registry)
-    report = runner.run_source(
-        db, body.source, query=body.query, limit=body.limit, actor=actor
-    )
+    report = runner.run_source(db, body.source, query=body.query, limit=body.limit, actor=actor)
     return report.__dict__
 
 
@@ -434,9 +627,7 @@ def lock_candidate(
 ) -> Candidate:
     c = _get_candidate_or_404(db, cid)
     try:
-        return review_svc.acquire_lock(
-            db, c, actor, force_admin=bool(body and body.force_admin)
-        )
+        return review_svc.acquire_lock(db, c, actor, force_admin=bool(body and body.force_admin))
     except review_svc.ReviewLockError as e:
         raise HTTPException(409, str(e)) from e
 
@@ -506,9 +697,7 @@ def audit_logs(
     db: Session = Depends(get_db),
     _: User = Depends(intake_roles),
 ) -> list[dict]:
-    return review_svc.list_audit_logs(
-        db, action=action, entity_type=entity_type, limit=limit
-    )
+    return review_svc.list_audit_logs(db, action=action, entity_type=entity_type, limit=limit)
 
 
 # ---------- submission manager & konfirmasi panitia (Phase 7) ----------
@@ -677,9 +866,7 @@ def mark_batch_as_pending(
     batch = db.get(SubmissionBatch, batch_id)
     if batch is None:
         raise HTTPException(404, "submission batch not found")
-    items = list(
-        db.scalars(select(SubmissionItem).where(SubmissionItem.batch_id == batch_id))
-    )
+    items = list(db.scalars(select(SubmissionItem).where(SubmissionItem.batch_id == batch_id)))
     cids = [it.candidate_id for it in items]
     cands = (
         {c.id: c for c in db.scalars(select(Candidate).where(Candidate.id.in_(cids)))}

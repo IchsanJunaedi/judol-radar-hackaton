@@ -123,3 +123,19 @@ def test_stats(db):
     jobs.enqueue(db, "k")
     db.commit()
     assert jobs.stats(db)["queued"] == 1
+
+
+def test_fail_does_not_square_retry_delay(db):
+    """Regresi P1 #13: RetryPolicy sudah eksponensial; jobs.fail tidak boleh mengkuadratkan."""
+    from datetime import UTC, datetime
+
+    j = jobs.enqueue(db, "k", max_attempts=5)
+    db.commit()
+    c = jobs.claim_next(db, "w")
+    before = datetime.now(UTC)
+    assert jobs.fail(db, c.id, "w", "boom", retry_delay_seconds=60)
+    j = db.get(Job, j.id)
+    db.refresh(j)
+    scheduled = (j.run_after - before).total_seconds()
+    # Harus ~60 detik pada attempt pertama, bukan ~120 (perilaku lama).
+    assert 55 <= scheduled <= 75, scheduled

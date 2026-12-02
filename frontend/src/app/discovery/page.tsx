@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  Activity,
+  ArrowRight,
   FileSpreadsheet,
   FileUp,
   Globe,
@@ -13,6 +15,7 @@ import {
 import {
   ApiError,
   createCandidate,
+  fetchDiscoveryLiveStatus,
   fetchDiscoverySources,
   importCandidatesCsv,
   importDiscoveryReport,
@@ -20,6 +23,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type {
+  DiscoveryLiveStatus,
   DiscoveryRunReport,
   DiscoverySourceInfo,
   IntakeBatchSummary,
@@ -41,6 +45,7 @@ export default function DiscoveryPage() {
   const [sources, setSources] = useState<DiscoverySourceInfo[]>([]);
   const [loadingSources, setLoadingSources] = useState(true);
   const [sourcesError, setSourcesError] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<DiscoveryLiveStatus | null>(null);
 
   // Run Discovery state
   const [selectedSource, setSelectedSource] = useState("");
@@ -95,9 +100,26 @@ export default function DiscoveryPage() {
     }
   }, [token, user]);
 
+  const loadLiveStatus = useCallback(async () => {
+    if (!token || !user || user.role === "submitter") return;
+    try {
+      const st = await fetchDiscoveryLiveStatus(token);
+      setLiveStatus(st);
+    } catch {
+      // Abaikan error polling sesaat agar UI tetap tenang.
+    }
+  }, [token, user]);
+
   useEffect(() => {
     void loadSources();
-  }, [loadSources]);
+    void loadLiveStatus();
+  }, [loadSources, loadLiveStatus]);
+
+  useEffect(() => {
+    if (!token || !user || user.role === "submitter") return;
+    const id = setInterval(() => void loadLiveStatus(), 3000);
+    return () => clearInterval(id);
+  }, [token, user, loadLiveStatus]);
 
   if (!user) return null;
   if (user.role === "submitter") {
@@ -215,6 +237,199 @@ export default function DiscoveryPage() {
           Muat Ulang Sumber
         </button>
       </div>
+
+      {/* Live Engine Activity & Auto-Rotation */}
+      {liveStatus && (
+        <Card>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[#3B4A45]/70 pb-3">
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-[#4FFFDC]" />
+              <TwoToneHeading
+                primary="Engine Discovery"
+                muted="Live Monitor"
+                as="h2"
+                className="text-sm"
+              />
+              <span
+                className={`inline-flex items-center gap-2 rounded-[3px] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase ${
+                  liveStatus.auto_interval_seconds > 0
+                    ? "border border-[#4FFFDC]/40 bg-[#152B28] text-[#4FFFDC]"
+                    : "bg-[#24282A] text-[#84948E]"
+                }`}
+              >
+                {liveStatus.auto_interval_seconds > 0 && (
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#4FFFDC] opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-[#4FFFDC]" />
+                  </span>
+                )}
+                {liveStatus.auto_interval_seconds > 0
+                  ? liveStatus.active_crawls.length > 0 || liveStatus.active_discovery_jobs.length > 0
+                    ? "LIVE • SEDANG SCRAPE"
+                    : `LIVE • ROTASI ${liveStatus.auto_interval_seconds}s`
+                  : "ROTASI MANUAL"}
+              </span>
+            </div>
+            <Link
+              href="/review"
+              className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#4FFFDC]/40 bg-[#152B28] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#4FFFDC] transition hover:bg-[#1C3834]"
+            >
+              {liveStatus.evidence_ready_count} Siap Review & Evidence
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          <div className="mb-4 grid gap-3 sm:grid-cols-4">
+            <div className="rounded-[6px] border border-[#3B4A45] bg-[#1D2021] p-3">
+              <div className="font-mono text-[10px] uppercase text-[#84948E]">Engine Sedang Jalan</div>
+              <div className="mt-1 font-mono text-xs font-semibold text-[#E1E3E4]">
+                {liveStatus.active_discovery_jobs.length > 0
+                  ? `${String(
+                      liveStatus.active_discovery_jobs[0].payload?.query ??
+                        liveStatus.active_discovery_jobs[0].payload?.sources ??
+                        "provider_discovery"
+                    )} (${liveStatus.active_discovery_jobs[0].status})`
+                  : liveStatus.recent_runs[0]
+                    ? `Standby • Berikutnya: ${liveStatus.next_provider || "-"}`
+                    : "Menunggu jadwal"}
+              </div>
+            </div>
+            <div className="rounded-[6px] border border-[#3B4A45] bg-[#1D2021] p-3">
+              <div className="font-mono text-[10px] uppercase text-[#84948E]">Sumber Rotasi</div>
+              <div className="mt-1 font-mono text-xs text-[#E1E3E4]">
+                {liveStatus.auto_sources.join(", ") || "provider_discovery"}
+              </div>
+            </div>
+            <div className="rounded-[6px] border border-[#3B4A45] bg-[#1D2021] p-3">
+              <div className="font-mono text-[10px] uppercase text-[#84948E]">Antrean Crawl</div>
+              <div className="mt-1 font-mono text-xs text-[#E1E3E4]">
+                {liveStatus.job_queue.running} jalan • {liveStatus.job_queue.queued} antre •{" "}
+                {liveStatus.job_queue.done} selesai
+              </div>
+            </div>
+            <div className="rounded-[6px] border border-[#3B4A45] bg-[#1D2021] p-3">
+              <div className="font-mono text-[10px] uppercase text-[#84948E]">Provider Rotasi</div>
+              <div className="mt-1 truncate font-mono text-[11px] text-[#84948E]">
+                {liveStatus.rotation_providers.join(" → ")}
+              </div>
+            </div>
+          </div>
+
+          {liveStatus.recent_runs.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left font-mono text-[11px]">
+                <thead className="border-b border-[#3B4A45] text-[10px] uppercase text-[#84948E]">
+                  <tr>
+                    <th className="py-2 pr-3">Engine / Sumber</th>
+                    <th className="py-2 pr-3">Target / Provider</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 pr-3 text-right">Ditemukan</th>
+                    <th className="py-2 pr-3 text-right">Baru</th>
+                    <th className="py-2 pr-3 text-right">Duplikat</th>
+                    <th className="py-2 pr-3 text-right">Noise</th>
+                    <th className="py-2 text-right">Waktu</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#3B4A45]/40 text-[#E1E3E4]">
+                  {liveStatus.recent_runs.slice(0, 8).map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-1.5 pr-3 text-[#4FFFDC]">{r.source ?? "-"}</td>
+                      <td className="py-1.5 pr-3">{r.query || "-"}</td>
+                      <td className="py-1.5 pr-3">
+                        <StatusBadge status={String(r.fetch_status ?? "ok").toUpperCase()} />
+                      </td>
+                      <td className="py-1.5 pr-3 text-right">{r.discovered ?? 0}</td>
+                      <td className="py-1.5 pr-3 text-right font-semibold text-[#4FFFDC]">
+                        +{r.created ?? 0}
+                      </td>
+                      <td className="py-1.5 pr-3 text-right text-[#84948E]">{r.duplicates ?? 0}</td>
+                      <td className="py-1.5 pr-3 text-right text-[#84948E]">
+                        {r.filtered_noise ?? 0}
+                      </td>
+                      <td className="py-1.5 text-right text-[#84948E]">
+                        {new Date(r.ts).toLocaleTimeString("id-ID")}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Aktivitas Scrape Live */}
+          <div className="mt-5 border-t border-[#3B4A45]/70 pt-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                </span>
+                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-[#E1E3E4]">
+                  Aktivitas Scrape Live
+                </span>
+              </div>
+              <span className="font-mono text-[10px] text-[#84948E]">
+                {liveStatus.active_crawls.length > 0
+                  ? `${liveStatus.active_crawls.length} domain sedang di-crawl sekarang`
+                  : "Auto-refresh setiap 3 detik"}
+              </span>
+            </div>
+
+            {liveStatus.active_crawls.length > 0 && (
+              <div className="mb-3 space-y-1.5">
+                {liveStatus.active_crawls.map((c) => (
+                  <div
+                    key={c.job_id}
+                    className="flex items-center justify-between rounded-[4px] border border-[#4FFFDC]/40 bg-[#152B28]/60 px-3 py-2 font-mono text-xs"
+                  >
+                    <span className="flex items-center gap-2 text-[#4FFFDC]">
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      Sedang scrape: <strong>{c.host}</strong>
+                    </span>
+                    <span className="text-[10px] text-[#84948E]">{c.worker ?? "worker"}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {liveStatus.recent_crawls.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left font-mono text-[11px]">
+                  <thead className="border-b border-[#3B4A45] text-[10px] uppercase text-[#84948E]">
+                    <tr>
+                      <th className="py-1.5 pr-3">Domain Hasil Scrape</th>
+                      <th className="py-1.5 pr-3">Status Crawl</th>
+                      <th className="py-1.5 pr-3 text-right">Risk</th>
+                      <th className="py-1.5 pr-3">Masuk Ke</th>
+                      <th className="py-1.5 text-right">Durasi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#3B4A45]/40 text-[#E1E3E4]">
+                    {liveStatus.recent_crawls.map((cr) => (
+                      <tr key={cr.id}>
+                        <td className="py-1.5 pr-3 font-medium text-[#E1E3E4]">{cr.host}</td>
+                        <td className="py-1.5 pr-3">
+                          <span className="text-[#84948E]">
+                            {cr.fetch_status}
+                            {cr.status_code ? ` (${cr.status_code})` : ""}
+                          </span>
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-semibold text-[#4FFFDC]">
+                          {cr.risk_score ?? 0}
+                        </td>
+                        <td className="py-1.5 pr-3">
+                          <StatusBadge status={cr.candidate_status} />
+                        </td>
+                        <td className="py-1.5 text-right text-[#84948E]">{cr.elapsed_ms}ms</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
 
       {/* Discovery Sources (2-col grid) + Run Discovery Panel */}
       <div className="grid gap-5 xl:grid-cols-3">

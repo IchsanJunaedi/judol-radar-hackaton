@@ -4,15 +4,19 @@
 """
 
 import sys
+import threading
 
 from app.auth.service import AuthError, create_user
 from app.core.config import get_settings
 from app.crawler.playwright_engine import PlaywrightEngine
 from app.db.models import Candidate, Role
 from app.db.session import get_session_factory
+from app.discovery import DISCOVERY_JOB, DiscoveryRunner, get_default_registry
 from app.evidence import EvidenceRecorder
 from app.infra.graph import persist_edges
 from app.intake.service import ANALYZE_JOB
+from app.providers.registry import PROVIDER_REGISTRY
+from app.queue import jobs as queue_jobs
 from app.workers import (
     PermanentJobError,
     PostgresQueueBackend,
@@ -21,6 +25,62 @@ from app.workers import (
     enqueue_infra_leads,
     run_analysis_pipeline,
 )
+
+
+def handle_discovery(payload: dict) -> None:
+    query = payload.get("query")
+    limit = payload.get("limit")
+    raw_sources = payload.get("sources")
+    sources: list[str] | None
+    if isinstance(raw_sources, list):
+        sources = [str(x) for x in raw_sources]
+    else:
+        sources = None
+    factory = get_session_factory()
+    with factory() as db:
+        runner = DiscoveryRunner(get_default_registry())
+        if sources:
+            for name in sources:
+                runner.run_source(
+                    db,
+                    name,
+                    query=query if isinstance(query, str) else None,
+                    limit=limit if isinstance(limit, int) else None,
+                )
+        else:
+            runner.run_all_configured(
+                db,
+                query=query if isinstance(query, str) else None,
+                limit=limit if isinstance(limit, int) else None,
+            )
+
+
+def _start_discovery_scheduler(factory, stop: threading.Event) -> threading.Thread | None:
+    st = get_settings()
+    if st.discovery_auto_interval_seconds <= 0:
+        return None
+    sources = [s.strip() for s in st.discovery_auto_sources.split(",") if s.strip()]
+    providers = [p.display_name for p in PROVIDER_REGISTRY]
+
+    def _loop() -> None:
+        idx = 0
+        while not stop.wait(st.discovery_auto_interval_seconds):
+            payload: dict[str, object] = {"sources": sources or None, "limit": 15}
+            if providers and (not sources or "provider_discovery" in sources):
+                payload["query"] = providers[idx % len(providers)]
+                idx += 1
+            with factory() as db:
+                queue_jobs.enqueue(
+                    db,
+                    DISCOVERY_JOB,
+                    payload,
+                    dedup_key="discovery:auto",
+                )
+                db.commit()
+
+    t = threading.Thread(target=_loop, name="discovery-scheduler", daemon=True)
+    t.start()
+    return t
 
 
 def _run_worker_cmd(concurrency: int) -> int:
@@ -67,9 +127,13 @@ def _run_worker_cmd(concurrency: int) -> int:
             )
 
     pool.register(ANALYZE_JOB, handle_analyze)
+    pool.register(DISCOVERY_JOB, handle_discovery)
+    stop = threading.Event()
+    _start_discovery_scheduler(factory, stop)
     print(f"Starting JUDOL RADAR worker pool (concurrency={concurrency})...")
     try:
         pool.run_forever(
+            stop_event=stop,
             concurrency=concurrency,
             poll_interval_seconds=get_settings().worker_poll_interval_seconds,
         )
@@ -91,11 +155,29 @@ def main(argv: list[str]) -> int:
         )
         return 0
 
+    if len(argv) in (1, 2) and argv[0] == "enqueue-discovery":
+        limit = int(argv[1]) if len(argv) == 2 else get_settings().discovery_default_limit
+        with get_session_factory()() as db:
+            job = queue_jobs.enqueue(
+                db, DISCOVERY_JOB, {"limit": limit}, dedup_key="discovery:manual"
+            )
+            db.commit()
+        if job is None:
+            print("Discovery job already queued.")
+        else:
+            print(f"Enqueued discovery job #{job.id} (limit={limit}).")
+        return 0
+
     if len(argv) in (1, 2) and argv[0] == "run-worker":
         conc = int(argv[1]) if len(argv) == 2 else get_settings().worker_concurrency
         return _run_worker_cmd(max(1, conc))
 
-    print("usage:\n  python -m app.cli create-admin <name>\n  python -m app.cli run-worker [N]")
+    print(
+        "usage:\n"
+        "  python -m app.cli create-admin <name>\n"
+        "  python -m app.cli run-worker [N]\n"
+        "  python -m app.cli enqueue-discovery [limit]"
+    )
     return 2
 
 

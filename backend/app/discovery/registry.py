@@ -48,6 +48,25 @@ class SourceRegistry:
         self._sources[source.name] = source
         self._limiters[source.name] = TokenBucketRateLimiter(rpm, **limiter_kwargs)
         self._quota.configure(source.name, quota)
+        self._wire_composite_source(source)
+
+    def _wire_composite_source(self, source: DiscoverySource) -> None:
+        """Sambungkan sumber komposit (mis. provider_discovery) ke guard per-backend.
+
+        Tanpa ini, satu `provider_discovery.discover()` menjalankan 12 request ke SearXNG
+        tetapi registry hanya menagih 1 token/kuota (audit P0 #7).
+        """
+        setter = getattr(source, "set_backend_runner", None)
+        if callable(setter):
+
+            def _run_backend(
+                backend: DiscoverySource, query: str, limit: int
+            ) -> DiscoveryResult:
+                if backend.name in self._sources:
+                    return self.discover(backend.name, query=query, limit=limit)
+                return backend.discover(query=query, limit=limit)
+
+            setter(_run_backend)
 
     def unregister(self, name: str) -> None:
         self._sources.pop(name, None)

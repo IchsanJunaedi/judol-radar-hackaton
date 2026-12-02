@@ -146,8 +146,8 @@ class AdAnalysisReport:
 
 
 def _matches_domain_set(host: str, reg: str, domain_set: set[str]) -> bool:
-    return host in domain_set or reg in domain_set or any(
-        host.endswith(f".{d}") for d in domain_set
+    return (
+        host in domain_set or reg in domain_set or any(host.endswith(f".{d}") for d in domain_set)
     )
 
 

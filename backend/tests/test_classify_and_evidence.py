@@ -207,10 +207,11 @@ def test_false_positive_detectors_reduce_scores_for_all_5_categories():
 
 
 def test_low_confidence_threat_intel_does_not_inflate_score():
-    benign = parse_html("<html><title>Toko Buku</title><body>Buku pelajaran.</body></html>", "https://buku.example.id/")
-    res = classify_page(
-        benign, source_confidence=ConfidenceLevel.LOW_GENERAL_THREAT_INTEL.value
+    benign = parse_html(
+        "<html><title>Toko Buku</title><body>Buku pelajaran.</body></html>",
+        "https://buku.example.id/",
     )
+    res = classify_page(benign, source_confidence=ConfidenceLevel.LOW_GENERAL_THREAT_INTEL.value)
     assert res.risk_score == 0.0
     assert any("confidence rendah" in r.lower() for r in res.reasons)
 
@@ -309,3 +310,150 @@ def test_evidence_recorder_filesystem_and_db_state_transitions(tmp_path: Path, m
     assert cand.version == 3  # DISCOVERED->ANALYZED->EVIDENCE_READY
     assert len(audited) == 2
     assert fake_db.commits == 1
+
+
+def test_record_to_db_does_not_promote_failed_crawl_to_evidence_ready(tmp_path: Path):
+    """Regresi audit P0 #3: target mati/timeout tidak boleh mengisi antrean review."""
+
+    class _FakeDB:
+        def __init__(self) -> None:
+            self.added: list[object] = []
+            self.commits = 0
+
+        def add(self, obj: object) -> None:
+            self.added.append(obj)
+
+        def flush(self) -> None:
+            for idx, obj in enumerate(self.added, start=1):
+                if getattr(obj, "id", None) is None:
+                    obj.id = idx
+
+        def commit(self) -> None:
+            self.commits += 1
+
+    parsed = parse_html("<html><body></body></html>", "https://mati-total.example.xyz/")
+    bundle = build_evidence_bundle(parsed=parsed, classification=classify_page(parsed))
+    recorder = EvidenceRecorder(evidence_dir=tmp_path / "evidence")
+    files = recorder.save_to_filesystem(bundle, run_id="run-dead")
+
+    cand = SimpleNamespace(
+        id=7,
+        host="mati-total.example.xyz",
+        status=CandidateStatus.DISCOVERED.value,
+        risk_score=None,
+        version=1,
+    )
+
+    for failed_status in ("timeout", "network_error", "ssrf_blocked", "robots_disallowed"):
+        cand.status = CandidateStatus.DISCOVERED.value
+        cand.version = 1
+        recorder.record_to_db(
+            _FakeDB(),
+            cand,
+            bundle,
+            files=files,
+            crawl_status=failed_status,
+            status_code=None,
+        )
+        assert cand.status == CandidateStatus.ANALYZED.value, failed_status
+        assert cand.version == 2, failed_status
+
+    # Crawl sukses tapi halaman kosong / skor rendah — tetap ANALYZED, bukan antrean review.
+    cand.status = CandidateStatus.DISCOVERED.value
+    cand.version = 1
+    recorder.record_to_db(_FakeDB(), cand, bundle, files=files, crawl_status="ok", status_code=200)
+    assert cand.status == CandidateStatus.ANALYZED.value
+
+
+HIJACK_VICTIM_HTML = """<!doctype html>
+<html>
+<head><title>Dinas Pendidikan Kabupaten X - Situs Resmi</title>
+<meta name="description" content="layanan pendidikan daerah"></head>
+<body>
+  <h1>Dinas Pendidikan Kabupaten X</h1>
+  <form action="/login"><input name="username"><input name="password" type="password">
+  <input name="bank"><input name="deposit"></form>
+  <div style="position:absolute;left:-9999px">slot gacor gampang menang, situs slot
+  deposit pulsa, maxwin hari ini, rtp live, bonus new member, link alternatif</div>
+</body>
+</html>"""
+
+
+OPERATOR_WITH_ADS_HTML = """<!doctype html>
+<html>
+<head><title>DEWA88 Slot Gacor Maxwin Hari Ini</title>
+<script src="https://cdn.propellerads.com/x.js"></script></head>
+<body>
+  <p>Slot gacor gampang menang. Deposit QRIS, deposit dana, bonus new member, rtp live,
+  link alternatif, maxwin, scatter hitam, pragmatic play, live casino.</p>
+  <a href="/daftar">Daftar</a><a href="/login">Login</a><a href="/promo">Promo</a>
+</body>
+</html>"""
+
+
+def test_hijacked_institution_is_victim_not_operator():
+    """Regresi audit P0 #5: domain .go.id yang disusupi bukan operator judol."""
+    res = classify_page(parse_html(HIJACK_VICTIM_HTML, "https://disdik.x.go.id/slot/"))
+    assert res.possible_hijack_victim is True
+    assert res.suspected_operator is False
+    assert FalsePositiveKind.HIJACK_VICTIM.value in [s.kind.value for s in res.fp_signals]
+    assert any("hijack_victim" in r for r in res.reasons)
+
+
+def test_institution_without_injection_is_not_flagged_as_victim():
+    parsed = parse_html(
+        "<html><head><title>Dinas Pendidikan</title></head><body>"
+        "<p>Portal layanan resmi dinas pendidikan.</p></body></html>",
+        "https://disdik.x.go.id/",
+    )
+    assert classify_page(parsed).possible_hijack_victim is False
+
+
+def test_operator_with_ad_network_is_still_suspected_operator():
+    """Regresi audit P0 #4: popunder/ad network lazim di landing page operator."""
+    parsed = parse_html(OPERATOR_WITH_ADS_HTML, "https://dewa88.xyz/")
+    ad_rep = analyze_passive_ads(parsed)
+    assert ad_rep.publisher_likely is True  # iklan memang terdeteksi
+    res = classify_page(parsed, ad_report=ad_rep)
+    assert res.likely_false_positive is False
+    assert res.suspected_operator is True
+
+
+def test_hidden_injection_text_is_separate_evidence_and_flags_hijack():
+    """Regresi P1 #8: teks judol yang disembunyikan CSS tidak boleh dianggap teks terlihat."""
+    html = """<!doctype html><html><head><title>Portal Desa Sukamaju</title></head><body>
+    <p>Selamat datang di portal resmi desa.</p>
+    <div style="display:none">slot gacor maxwin rtp live link alternatif</div>
+    </body></html>"""
+    parsed = parse_html(html, "https://desa-sukamaju.desa.id/")
+    assert "slot gacor" in parsed.hidden_text
+    assert "Portal Desa Sukamaju" in parsed.visible_text
+
+    res = classify_page(parsed)
+    hidden_codes = [h.code for h in res.positive_signals]
+    assert "structure_hidden_injection" in hidden_codes
+
+
+def test_hidden_injection_on_institution_flags_hijack_victim():
+    html = """<!doctype html><html><head><title>Dinas Pendidikan</title></head><body>
+    <p>Portal layanan pendidikan.</p>
+    <span style="position:absolute;left:-9999px">situs slot deposit pulsa maxwin</span>
+    </body></html>"""
+    res = classify_page(parse_html(html, "https://disdik.x.go.id/"))
+    assert res.possible_hijack_victim is True
+    assert res.suspected_operator is False
+
+
+def test_business_subpath_seo_hijack_marked_as_victim():
+    from app.classify import classify_page
+    from app.crawler.parser import parse_html
+
+    html = """
+    <html><head><title>Situs Mahjong Slot Gacor Hari Ini</title></head><body>
+      <p>Link slot gacor maxwin dan daftar rtp live pragmatic play hari ini.</p>
+    </body></html>
+    """
+    parsed = parse_html(html, "https://parisnails.example.com/pricing")
+    cls = classify_page(parsed)
+    assert cls.possible_hijack_victim is True
+    assert cls.suspected_operator is False

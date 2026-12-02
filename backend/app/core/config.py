@@ -45,7 +45,14 @@ class Settings(BaseSettings):
     crawl_lead_auto_enqueue: bool = True
     crawl_lead_max_depth: int = 1
     crawl_lead_max_per_page: int = 10
-    crawl_lead_min_risk_score: float = 10.0
+    # Ekspansi lead/redirect hanya dari halaman dengan sinyal kuat (kurangi rantai sampah CT).
+    crawl_lead_min_risk_score: float = 55.0
+    evidence_min_risk_for_review: float = 50.0
+    # Satu lompatan dalam situs untuk form /daftar|login bila landing kosong (depth 1).
+    crawler_follow_operational_subpages: bool = True
+    crawler_max_operational_subpages: int = 1
+    discovery_auto_interval_seconds: int = 0
+    discovery_auto_sources: str = "provider_discovery"
     playwright_max_concurrent_pages: int = 2
     playwright_timeout_ms: int = 20_000
     # auto = render hanya bila HTTP gagal (status non-OK yang bisa dipulihkan); always = selalu;
@@ -88,6 +95,10 @@ class Settings(BaseSettings):
     virustotal_api_key: SecretStr = SecretStr("")
     brave_search_api_key: SecretStr = SecretStr("")
     searxng_base_url: str = ""
+    twitterapi_io_key: SecretStr = SecretStr("")
+    twitter_max_pages_per_user: int = 5
+    twitter_max_users_per_run: int = 5
+    twitter_default_queries: str = '"link gacor","link cuan","togel"'
     google_cse_api_key: SecretStr = SecretStr("")
     google_cse_cx: str = ""
 

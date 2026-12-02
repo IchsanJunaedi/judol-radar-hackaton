@@ -214,9 +214,7 @@ def validate_url_and_resolve(
         # Wajib: tolak jika ADA SATU SAJA IP non-publik (cegah multi-A bypass)
         for ip in ips:
             if not is_public_ip(ip):
-                raise SSRFBlockedError(
-                    f"resolved to non-public IP {ip}", url=raw, blocked_ip=ip
-                )
+                raise SSRFBlockedError(f"resolved to non-public IP {ip}", url=raw, blocked_ip=ip)
 
     path = parts.path or "/"
     path_and_query = f"{path}?{parts.query}" if parts.query else path
@@ -317,14 +315,17 @@ def safe_fetch(
                     current_url = next_url
                     continue
 
-                # Cek Content-Length lebih awal sebelum baca body
+                # Cek Content-Length lebih awal sebelum baca body.
+                # Parse dulu ke variabel: jangan letakkan raise di dalam blok try yang
+                # menangkap ValueError — ResponseTooLargeError sendiri turunan ValueError.
                 content_len_hdr = resp.headers.get("content-length")
                 if content_len_hdr:
                     try:
-                        if int(content_len_hdr.strip()) > eff_max_bytes:
-                            raise ResponseTooLargeError(eff_max_bytes, url=target.url)
+                        declared_len = int(content_len_hdr.strip())
                     except ValueError:
-                        pass
+                        declared_len = None
+                    if declared_len is not None and declared_len > eff_max_bytes:
+                        raise ResponseTooLargeError(eff_max_bytes, url=target.url)
 
                 chunks: list[bytes] = []
                 total = 0

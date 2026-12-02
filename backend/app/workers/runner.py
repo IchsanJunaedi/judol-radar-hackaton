@@ -30,6 +30,7 @@ from app.infra.rdap_collector import RdapReport, collect_rdap
 from app.infra.tls_collector import TlsFetchFn, TlsReport, collect_tls
 from app.providers import ProviderFingerprintReport, analyze_provider_fingerprints
 from app.queue import jobs as pg_jobs
+from app.workers.subpages import maybe_crawl_operational_subpages
 
 
 class RetryableJobError(Exception):
@@ -501,6 +502,20 @@ def run_analysis_pipeline(
     render: BrowserRenderResult | None = None
     html_text = fetch.text if fetch.fetch_status == CrawlFetchStatus.OK else ""
     parsed = parse_html(html_text, fetch.final_url)
+
+    subpage = maybe_crawl_operational_subpages(
+        landing_fetch=fetch,
+        landing_parsed=parsed,
+        crawler=crawler,
+        settings=st,
+    )
+    if subpage is not None:
+        fetch = subpage.fetch
+        html_text = fetch.text if fetch.fetch_status == CrawlFetchStatus.OK else ""
+        parsed = subpage.parsed
+        notes.append(
+            "menggunakan halaman operasional dalam host: " + ", ".join(subpage.extra_urls[:3])
+        )
 
     mode = (render_mode or st.playwright_render_mode).lower()
     if _should_render(fetch, parsed, mode, has_playwright=playwright_engine is not None):

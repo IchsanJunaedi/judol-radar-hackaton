@@ -75,6 +75,9 @@ class ParsedPage:
     meta_description: str = ""
     canonical_url: str | None = None
     visible_text: str = ""
+    # Teks yang ada di DOM namun disembunyikan CSS (display:none, visibility:hidden,
+    # font-size:0, off-screen). Sinyal khas konten judol tersuntik pada situs korban.
+    hidden_text: str = ""
     links: list[ExtractedLink] = field(default_factory=list)
     iframes: list[ExtractedIframe] = field(default_factory=list)
     scripts: list[ExtractedScript] = field(default_factory=list)
@@ -115,6 +118,63 @@ def _has_ad_ancestor(tag: Tag, max_depth: int = 4) -> bool:
             return True
         cur = cur.parent if isinstance(cur.parent, Tag) else None
     return False
+
+
+_HIDDEN_STYLE_RE = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem)?\b"
+    r"|opacity\s*:\s*0(?:\.0+)?\b|height\s*:\s*0(?:px)?\b|width\s*:\s*0(?:px)?\b"
+    r"|left\s*:\s*-\d{3,}px|top\s*:\s*-\d{3,}px|text-indent\s*:\s*-\d{3,}px",
+    re.IGNORECASE,
+)
+_HIDDEN_ATTR_VALUES = frozenset({"hidden", "none", "true"})
+
+
+def _is_hidden_tag(tag: Tag) -> bool:
+    """True bila elemen (atau leluhurnya) disembunyikan CSS/atribut.
+
+    Hanya menilai elemen in-flow biasa; `script/style/noscript` sudah dibuang terpisah.
+    """
+    attrs = tag.attrs or {}
+    if "hidden" in attrs:
+        return True
+    aria = str(attrs.get("aria-hidden") or "").strip().lower()
+    if aria in _HIDDEN_ATTR_VALUES:
+        return True
+    style = str(attrs.get("style") or "")
+    if style and _HIDDEN_STYLE_RE.search(style):
+        return True
+    # Cek beberapa leluhur: div pembungkus sering membawa style penyembunyi.
+    cur = tag.parent
+    depth = 0
+    while isinstance(cur, Tag) and depth < 6:
+        if "hidden" in (cur.attrs or {}):
+            return True
+        cur_style = str((cur.attrs or {}).get("style") or "")
+        if cur_style and _HIDDEN_STYLE_RE.search(cur_style):
+            return True
+        cur = cur.parent
+        depth += 1
+    return False
+
+
+def _extract_hidden_text(soup: BeautifulSoup, *, max_chars: int) -> str:
+    """Kumpulkan teks dari elemen yang disembunyikan CSS (calon bukti injeksi tersembunyi)."""
+    parts: list[str] = []
+    total = 0
+    for tag in soup.find_all(["div", "span", "p", "a", "section", "li", "h1", "h2", "h3"]):
+        if not isinstance(tag, Tag) or not _is_hidden_tag(tag):
+            continue
+        # Hindari menambahkan teks anak berulang kali: lewati jika leluhurnya juga hidden.
+        if any(isinstance(anc, Tag) and _is_hidden_tag(anc) for anc in list(tag.parents)[:3]):
+            continue
+        text = _WHITESPACE_RE.sub(" ", tag.get_text(" ", strip=True)).strip()
+        if not text:
+            continue
+        parts.append(text)
+        total += len(text)
+        if total >= max_chars:
+            break
+    return " ".join(parts)[:max_chars]
 
 
 def _resolve_http_url(base_url: str, raw: str | None) -> str | None:
@@ -243,10 +303,15 @@ def parse_html(html: str, base_url: str, *, max_text_chars: int = 20_000) -> Par
         img_alt = str(img.get("alt") or "").strip()[:200] if isinstance(img, Tag) else None
         img_w = _parse_int_attr(img.get("width")) if isinstance(img, Tag) else None
         img_h = _parse_int_attr(img.get("height")) if isinstance(img, Tag) else None
+        link_text = _WHITESPACE_RE.sub(" ", a.get_text(" ", strip=True))[:300]
+        if not link_text:
+            link_text = _WHITESPACE_RE.sub(
+                " ", str(a.get("aria-label") or a.get("title") or "")
+            ).strip()[:300]
         links.append(
             ExtractedLink(
                 url=href,
-                text=_WHITESPACE_RE.sub(" ", a.get_text(" ", strip=True))[:300],
+                text=link_text,
                 rel=rels,
                 is_external=bool(reg and base_reg and reg != base_reg),
                 host=h,
@@ -287,6 +352,11 @@ def parse_html(html: str, base_url: str, *, max_text_chars: int = 20_000) -> Par
             )
         )
 
+    # Teks yang disembunyikan CSS adalah ciri khas injeksi SEO-hijack: konten judol ada di
+    # DOM tetapi tidak terlihat reviewer di screenshot. Ambil terpisah agar bisa dilaporkan
+    # sebagai bukti tersendiri, lalu buang dari "teks terlihat" (audit P1 #8).
+    hidden_text = _extract_hidden_text(soup, max_chars=max_text_chars)
+
     # Bersihkan tag non-konten sebelum ekstrak teks terlihat
     for noise in soup(["script", "style", "noscript", "svg"]):
         noise.decompose()
@@ -300,6 +370,7 @@ def parse_html(html: str, base_url: str, *, max_text_chars: int = 20_000) -> Par
         meta_description=meta_desc,
         canonical_url=canonical_url,
         visible_text=visible_text,
+        hidden_text=hidden_text,
         links=links,
         iframes=iframes,
         scripts=scripts,

@@ -1,8 +1,13 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from app.core.config import get_settings
+# Isolasi test dari setelan opsional di .env lokal (mis. PLAYWRIGHT_SCREENSHOT_ENABLED=false).
+os.environ.setdefault("PLAYWRIGHT_SCREENSHOT_ENABLED", "true")
+
+from app.core.config import get_settings  # noqa: E402
 from app.db import models  # noqa: F401
 from app.db.base import Base
 from app.db.models import Role

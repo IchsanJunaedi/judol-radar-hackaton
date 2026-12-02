@@ -169,55 +169,79 @@ def _has_core_gambling_content(parsed: ParsedPage) -> bool:
     sementara landing page operator (slot gacor + RTP + deposit + link alternatif) jelas lolos.
     """
     text_lower = f"{parsed.title} {parsed.meta_description} {parsed.visible_text}".lower()
-    hits = {
-        p
-        for p in _CORE_OPERATOR_PHRASES
-        if _has_phrase(p, text_lower)
-    }
+    hits = {p for p in _CORE_OPERATOR_PHRASES if _has_phrase(p, text_lower)}
     return len(hits) >= 2
 
 
+_BUSINESS_HIJACK_PATH_RE = re.compile(
+    r"^/(?:pricing|blog|news|artikel|article|about|contact|services|product|products|"
+    r"wp-content|wp-includes|storage|uploads)(?:/|$)",
+    re.IGNORECASE,
+)
+_GAMBLING_DOMAIN_TOKEN_RE = re.compile(
+    r"(?:slot|togel|toto|casino|judi|gacor|maxwin|jackpot|bet|poker|4d|77|88|99)",
+    re.IGNORECASE,
+)
+
+
 def detect_institutional_victim(parsed: ParsedPage) -> FalsePositiveSignal | None:
-    """Deteksi domain institusi (pemerintah/akademik) yang tampak disusupi konten judol.
+    """Deteksi domain institusi atau situs bisnis yang disusupi konten judol (SEO-hijack).
 
-    Ciri SEO-hijack/defacement: domain institusi resmi, tetapi halaman memuat konten atau
-    form operator judol. Situs seperti ini adalah KORBAN — pihak ketiga yang menyuntik
-    konten. Melaporkannya sebagai operator (default `suspected_operator=True`) menyesatkan.
-
+    Ciri SEO-hijack/defacement: domain institusi resmi, atau subpath CMS/bisnis umum
+    (/pricing, /blog, /wp-content, dll.) pada domain non-judol tanpa form operator.
     Fungsi ini sengaja dipisah dari `detect_false_positives`: hijack bukan alasan untuk
-    menurunkan skor (konten judolnya nyata dan tetap perlu dilaporkan ke panitia), melainkan
-    alasan untuk mengganti label dari "operator diduga" menjadi "domain korban".
+    menurunkan skor, melainkan mengganti label dari "operator diduga" menjadi "domain korban".
     """
     host = (parsed.base_host or "").lower()
-    if not any(host.endswith(sfx) for sfx in _EDU_GOV_SUFFIXES):
-        return None
-
+    reg = (parsed.base_registrable_domain or "").lower()
     operator_form = _has_operator_form(parsed)
     hidden_text = (parsed.hidden_text or "").lower()
     origin_text = f"{parsed.title} {parsed.meta_description} {parsed.visible_text}".lower()
-    # Teks tersembunyi pada domain institusi hampir selalu injeksi, bukan konten pemilik.
     injection_source = hidden_text if _INJECTION_HINTS.search(hidden_text) else ""
     injected_text = _INJECTION_HINTS.search(origin_text) or injection_source
-    if not operator_form and not injected_text:
-        return None
 
-    parts: list[str] = []
-    if operator_form:
-        parts.append("form login/deposit operator")
-    if injected_text:
-        if injection_source:
-            parts.append("konten judol tersuntik dan disembunyikan CSS")
-        else:
-            parts.append("konten judol tersuntik")
-    return FalsePositiveSignal(
-        kind=FalsePositiveKind.HIJACK_VICTIM,
-        penalty=0.0,
-        evidence=f"domain institusi {host} dengan {', '.join(parts)}",
-        description=(
-            "Domain institusi tampak disusupi konten/form judol oleh pihak ketiga "
-            "(indikasi SEO-hijack atau defacement) — domain diduga KORBAN, bukan operator"
-        ),
-    )
+    if any(host.endswith(sfx) for sfx in _EDU_GOV_SUFFIXES):
+        if not operator_form and not injected_text:
+            return None
+        parts: list[str] = []
+        if operator_form:
+            parts.append("form login/deposit operator")
+        if injected_text:
+            parts.append(
+                "konten judol tersuntik dan disembunyikan CSS"
+                if injection_source
+                else "konten judol tersuntik"
+            )
+        return FalsePositiveSignal(
+            kind=FalsePositiveKind.HIJACK_VICTIM,
+            penalty=0.0,
+            evidence=f"domain institusi {host} dengan {', '.join(parts)}",
+            description=(
+                "Domain institusi tampak disusupi konten/form judol oleh pihak ketiga "
+                "(indikasi SEO-hijack atau defacement) — domain diduga KORBAN, bukan operator"
+            ),
+        )
+
+    # Situs bisnis/CMS yang disusupi di subpath (/pricing, /blog/...) tanpa form operator.
+    from urllib.parse import urlsplit
+
+    path = urlsplit(parsed.base_url).path or "/"
+    if (
+        not operator_form
+        and injected_text
+        and not _GAMBLING_DOMAIN_TOKEN_RE.search(reg or host)
+        and _BUSINESS_HIJACK_PATH_RE.search(path)
+    ):
+        return FalsePositiveSignal(
+            kind=FalsePositiveKind.HIJACK_VICTIM,
+            penalty=0.0,
+            evidence=f"subpath {path} pada {host} berisi konten judol tanpa form operator",
+            description=(
+                "Subpath bisnis/CMS tampak disusupi konten judol (indikasi SEO-hijack) — "
+                "domain diduga KORBAN, bukan operator"
+            ),
+        )
+    return None
 
 
 def detect_false_positives(

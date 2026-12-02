@@ -15,7 +15,7 @@ Fokus utama: **mesin penemuan domain baru yang efektif** (bukan sekadar dashboar
 8. Mengelola kandidat yang disetujui di submission queue.
 
 ## 2. Prinsip
-- Open-source / gratis dulu; tidak bergantung API berbayar; API gratis ≠ kuota tak terbatas.
+- Open-source / gratis dulu; core tidak bergantung API berbayar; API gratis/berbayar opsional harus punya kuota & rate limit ketat.
 - Semua data punya provenance (source, method, timestamp, raw ref, fetch status).
 - Hasil pencarian bukan bukti. Risk score hanya prioritas investigasi.
 - Jangan pernah menyatakan VALID/ACCEPTED tanpa konfirmasi resmi panitia.

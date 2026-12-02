@@ -20,6 +20,7 @@ from app.discovery.sources import (
     OtxSource,
     ProviderDiscoverySource,
     SearxngSource,
+    TwitterApiIoSource,
     UrlhausSource,
 )
 from app.intake import service as intake
@@ -38,6 +39,7 @@ def build_default_registry(
     reg.register(UrlhausSource(settings=st, client=client))
     reg.register(SearxngSource(settings=st, client=client))
     reg.register(ProviderDiscoverySource(settings=st, client=client))
+    reg.register(TwitterApiIoSource(settings=st, client=client))
     reg.register(BraveSearchSource(settings=st, client=client))
     reg.register(GoogleCseSource(settings=st, client=client))
     return reg

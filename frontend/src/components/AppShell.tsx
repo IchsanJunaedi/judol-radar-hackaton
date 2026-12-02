@@ -87,10 +87,22 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+const QUICK_OPERATORS = [
+  { name: "jaki", token: "jr_r04c_rMOppgNNc8Wwb7Pz3SkseroNEMDe9I3933uBYU" },
+  { name: "ican", token: "jr_F8J9WHEwYLeVYZ6mlvS50IQBy6O0QlOf2lMk4ATgdAk" },
+  { name: "dani", token: "jr_-gEby97RASaQXxiOI81gzKxpixyEHJDkaPb2-UI54jc" },
+];
+
 function LoginScreen() {
   const { login, error, loading } = useAuth();
   const [tokenInput, setTokenInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const handleQuickLogin = async (opToken: string) => {
+    setSubmitting(true);
+    await login(opToken);
+    setSubmitting(false);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,8 +141,35 @@ function LoginScreen() {
             </span>
             <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-[#80FF9A]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#80FF9A]" />
-              TLS / BEARER
+              INTERNAL
             </span>
+          </div>
+
+          <div>
+            <span className="mb-2 block font-mono text-[11px] font-bold uppercase tracking-wider text-[#E1E3E4]">
+              Pilih Operator (Masuk Cepat)
+            </span>
+            <div className="grid grid-cols-3 gap-2">
+              {QUICK_OPERATORS.map((op) => (
+                <button
+                  key={op.name}
+                  type="button"
+                  disabled={submitting || loading}
+                  onClick={() => void handleQuickLogin(op.token)}
+                  className="rounded-[4px] border border-[#4FFFDC]/50 bg-[#4FFFDC]/10 px-3 py-2.5 font-display text-sm font-bold uppercase tracking-wide text-[#4FFFDC] transition hover:bg-[#4FFFDC]/20 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {op.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="relative flex items-center py-1">
+            <div className="flex-grow border-t border-[#3B4A45]/70" />
+            <span className="mx-3 font-mono text-[10px] uppercase tracking-widest text-[#84948E]">
+              atau pakai token manual
+            </span>
+            <div className="flex-grow border-t border-[#3B4A45]/70" />
           </div>
 
           <div>

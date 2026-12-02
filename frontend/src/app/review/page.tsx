@@ -145,13 +145,15 @@ function ReviewWorkbench() {
     }
   }, [detail?.candidate.id, detail?.candidate.status]);
 
-  const loadCandidates = useCallback(async () => {
+  const loadCandidates = useCallback(async (silent = false) => {
     if (!token || !user || user.role === "submitter") {
       setLoadingList(false);
       return;
     }
-    setLoadingList(true);
-    setListError(null);
+    if (!silent) {
+      setLoadingList(true);
+      setListError(null);
+    }
     try {
       const list = await fetchCandidates(token, {
         status: statusFilter || undefined,
@@ -162,27 +164,37 @@ function ReviewWorkbench() {
       });
       setCandidates(list);
     } catch (err) {
-      setListError(err instanceof ApiError ? err.detail : "Gagal memuat daftar kandidat.");
+      if (!silent) {
+        setListError(err instanceof ApiError ? err.detail : "Gagal memuat daftar kandidat.");
+      }
     } finally {
-      setLoadingList(false);
+      if (!silent) {
+        setLoadingList(false);
+      }
     }
   }, [token, user, statusFilter, invOnly, search, sort]);
 
   const loadDetail = useCallback(
-    async (cid: number) => {
+    async (cid: number, silent = false) => {
       if (!token) return;
-      setLoadingDetail(true);
-      setDetailError(null);
-      setActionError(null);
-      setActionSuccess(null);
+      if (!silent) {
+        setLoadingDetail(true);
+        setDetailError(null);
+        setActionError(null);
+        setActionSuccess(null);
+      }
       try {
         const d = await fetchCandidateDetail(token, cid);
         setDetail(d);
       } catch (err) {
-        setDetailError(err instanceof ApiError ? err.detail : "Gagal memuat detail kandidat.");
-        setDetail(null);
+        if (!silent) {
+          setDetailError(err instanceof ApiError ? err.detail : "Gagal memuat detail kandidat.");
+          setDetail(null);
+        }
       } finally {
-        setLoadingDetail(false);
+        if (!silent) {
+          setLoadingDetail(false);
+        }
       }
     },
     [token]
@@ -197,6 +209,19 @@ function ReviewWorkbench() {
       void loadDetail(selectedId);
     }
   }, [selectedId, token, user, loadDetail]);
+
+  // Auto-sync tiap 5 detik agar perubahan antar operator langsung tampil tanpa refresh
+  useEffect(() => {
+    if (!token || !user || user.role === "submitter") return;
+    const id = setInterval(() => {
+      if (document.visibilityState !== "visible" || actionBusy) return;
+      void loadCandidates(true);
+      if (selectedId != null) {
+        void loadDetail(selectedId, true);
+      }
+    }, 5000);
+    return () => clearInterval(id);
+  }, [token, user, actionBusy, selectedId, loadCandidates, loadDetail]);
 
   // Fetch authenticated screenshot blob when detail changes
   useEffect(() => {

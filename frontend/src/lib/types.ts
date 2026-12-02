@@ -250,3 +250,36 @@ export interface AuditLogEntry {
   entity_id: number | null;
   detail: Record<string, unknown> | null;
 }
+
+export interface DiscoveryLiveRun {
+  id: number;
+  ts: string;
+  source: string | null;
+  query?: string | null;
+  fetch_status?: string;
+  discovered?: number;
+  created?: number;
+  duplicates?: number;
+  filtered_noise?: number;
+  error?: string | null;
+}
+
+export interface DiscoveryLiveStatus {
+  auto_interval_seconds: number;
+  auto_sources: string[];
+  rotation_providers: string[];
+  active_discovery_jobs: Array<{
+    id: number;
+    status: string;
+    payload: Record<string, unknown>;
+    created_at: string;
+  }>;
+  job_queue: {
+    queued: number;
+    running: number;
+    done: number;
+    failed: number;
+  };
+  evidence_ready_count: number;
+  recent_runs: DiscoveryLiveRun[];
+}

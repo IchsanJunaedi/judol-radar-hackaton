@@ -40,6 +40,7 @@ _NOISE_REGISTRABLE_DOMAINS: frozenset[str] = frozenset(
         "livechat.com",
         "microsoft.com",
         "mozilla.org",
+        "samsung.com",
         "schema.org",
         "srgchat.chat",
         "t.me",
@@ -72,6 +73,32 @@ class CrawlLead:
     host: str
     registrable_domain: str
     method: str  # crawl_redirect | crawl_ad_lead | crawl_outbound_cta | crawl_outbound_link
+
+
+def _is_decoy_404_url(raw_url: str) -> bool:
+    """Deteksi redirect cloaking ke halaman 404/error generik (mis. samsung.com/id/common/404.html)."""
+    low = raw_url.strip().lower().split("?", 1)[0].rstrip("/")
+    return low.endswith("/404") or low.endswith("/404.html") or low.endswith("/404.php")
+
+
+def _resolve_cta_redirect(raw_url: str, *, referer: str, settings: Settings) -> str | None:
+    """Ikuti HTTP redirect dari CTA/shortlink (mis. kolong.vip -> kolongtoto.games) via safe_fetch."""
+    try:
+        from app.crawler.safe_fetch import safe_fetch
+
+        resp = safe_fetch(
+            raw_url,
+            headers={"Referer": referer},
+            timeout=5.0,
+            max_bytes=65536,
+            max_redirects=5,
+            settings=settings,
+        )
+        if resp.final_url and resp.final_url != raw_url:
+            return resp.final_url
+    except Exception:
+        return None
+    return None
 
 
 def _try_normalize(raw: str) -> tuple[str, str, str] | None:
@@ -120,15 +147,21 @@ def extract_crawl_leads(
         seen_hosts.add(host)
         leads.append(CrawlLead(url=url, host=host, registrable_domain=reg, method=method))
 
-    # 1. Cross-domain redirect — hanya dari parent yang sudah kuat (bukan redirector CT/random).
-    if expand_leads:
+    # 1. Cross-domain redirect: selalu catat jika ada HTTP redirect chain (termasuk jika tujuan 403/WAF),
+    # sedangkan meta-refresh / JS redirect hanya dari parent yang cukup berisiko (dan bukan decoy 404).
+    if out.fetch.redirect_chain:
         for hop in out.fetch.redirect_chain:
             _add(hop.location, "crawl_redirect")
         _add(out.fetch.final_url, "crawl_redirect")
-        if out.parsed.meta_refresh_url:
+
+    if expand_leads:
+        if not out.fetch.redirect_chain:
+            _add(out.fetch.final_url, "crawl_redirect")
+        if out.parsed.meta_refresh_url and not _is_decoy_404_url(out.parsed.meta_refresh_url):
             _add(out.parsed.meta_refresh_url, "crawl_redirect")
         for js_url in out.parsed.js_redirect_urls:
-            _add(js_url, "crawl_redirect")
+            if not _is_decoy_404_url(js_url):
+                _add(js_url, "crawl_redirect")
 
     # 2. Passive ad landing leads (sudah disaring dari analytics/CDN/ad network).
     if expand_leads:
@@ -172,8 +205,30 @@ def enqueue_crawl_leads(
         min_risk_score=st.crawl_lead_min_risk_score,
     )
     created_hosts: list[str] = []
+    seen_ingested: set[str] = set()
     next_depth = current_depth + 1
+    expanded_leads: list[CrawlLead] = list(leads)
+
+    # Resolusi 1-langkah untuk CTA/ad-lead (mis. kolong.vip/diamond -> kolongtoto.games)
     for lead in leads:
+        if lead.method not in ("crawl_ad_lead", "crawl_outbound_cta"):
+            continue
+        final_target = _resolve_cta_redirect(lead.url, referer=parent.first_url, settings=st)
+        if not final_target:
+            continue
+        norm = _try_normalize(final_target)
+        if norm is None:
+            continue
+        f_url, f_host, f_reg = norm
+        if f_host != lead.host and f_host != parent.host and not _is_noise_domain(f_reg):
+            expanded_leads.append(
+                CrawlLead(url=f_url, host=f_host, registrable_domain=f_reg, method="crawl_redirect")
+            )
+
+    for lead in expanded_leads:
+        if lead.host in seen_ingested:
+            continue
+        seen_ingested.add(lead.host)
         try:
             with db.begin_nested():
                 res = intake.ingest(

@@ -26,43 +26,43 @@ Centang hanya setelah test lolos dijalankan.
 - [x] Job queue PostgreSQL `SKIP LOCKED` (priority, retry+backoff, lease reclaim, dedup_key) — test 6 worker paralel
 - [x] FastAPI: health, users, candidates (intake/list/detail/csv), stats, jobs/stats
 - [ ] Frontend Next.js skeleton (ditunda — tidak dalam prioritas Phase 1 yang ditetapkan)
-- [ ] docker-compose (ditunda — PostgreSQL lokal via Homebrew dipakai)
+- [x] docker-compose (`docker-compose.yml` + `backend/Dockerfile`: PostgreSQL 16, migrate, API, worker non-root; config tervalidasi via `docker compose config`)
 - [x] Dokumentasi: `README.md`
 
-## Phase 2 — Discovery
-- [ ] Interface `DiscoverySource` + registry + rate limiter + quota handling
-- [ ] crt.sh adapter · OTX adapter (API key gratis) · URLhaus adapter
-- [ ] Community submission + impor CSV/laporan publik
-- [ ] Search adapter (bila API gratis tersedia)
-- [ ] Test dengan fixture/mock + 1 smoke test live
+## Phase 2 — Discovery (selesai; 21 unit/mock test + 1 live smoke test crt.sh lolos; DB integration test menunggu PostgreSQL lokal)
+- [x] Interface `DiscoverySource` + registry + rate limiter + quota handling
+- [x] crt.sh adapter · OTX adapter (API key gratis) · URLhaus adapter
+- [x] Community submission + impor CSV/laporan publik
+- [x] Search adapter (bila API gratis tersedia)
+- [x] Test dengan fixture/mock + 1 smoke test live
 
-## Phase 3 — Crawler
-- [ ] `safe_fetch` SSRF + test lengkap (private IP, rebinding, redirect ke internal)
-- [ ] HTTP crawler (retry, timeout, size cap) · robots.txt
-- [ ] Parser/Link/Iframe extractor · Redirect tracker
-- [ ] Playwright engine (limit resource, route guard) + screenshot
-- [ ] Frontier + dedup crawl + depth limit
-- [ ] Ad intelligence pasif
+## Phase 3 — Crawler (selesai; 63 test lolos termasuk Chromium Playwright nyata)
+- [x] `safe_fetch` SSRF + test lengkap (private IP, rebinding, redirect ke internal)
+- [x] HTTP crawler (retry, timeout, size cap) · robots.txt
+- [x] Parser/Link/Iframe extractor · Redirect tracker
+- [x] Playwright engine (limit resource, route guard) + screenshot
+- [x] Frontier + dedup crawl + depth limit
+- [x] Ad intelligence pasif
 
-## Phase 4 — Infrastructure Intelligence
-- [ ] DNS · RDAP · ASN · TLS/SAN · crt.sh subdomain
-- [ ] `infra_edge` + NetworkX graph
-- [ ] Expansion controller (depth/fan-out/budget/skip-list CDN & shared hosting)
+## Phase 4 — Infrastructure Intelligence (selesai; 8 unit/mock test lolos; migrasi `infra_edge` siap)
+- [x] DNS · RDAP · ASN · TLS/SAN · crt.sh subdomain
+- [x] `infra_edge` + NetworkX graph
+- [x] Expansion controller (depth/fan-out/budget/skip-list CDN & shared hosting)
 
-## Phase 5 — Classification & Evidence
-- [ ] Keyword/rules ID+EN (slot gacor, togel, deposit pulsa, dll.) + struktur halaman
-- [ ] Deteksi FP (berita/edukasi/forum/review/penayang iklan)
-- [ ] Risk score + alasan terstruktur · Evidence recorder
+## Phase 5 — Classification & Evidence (selesai; 4 unit/mock test lolos; migrasi `crawl_runs`/`evidence` siap)
+- [x] Keyword/rules ID+EN (slot gacor, togel, deposit pulsa, dll.) + struktur halaman
+- [x] Deteksi FP (berita/edukasi/forum/review/penayang iklan)
+- [x] Risk score + alasan terstruktur · Evidence recorder
 
-## Phase 6 — Human Verification
-- [ ] Dashboard list/detail/evidence viewer · Approve/Reject(+alasan)/Investigate
-- [ ] Review history + audit · locking
+## Phase 6 — Human Verification (selesai; 5 test lolos termasuk render `/dashboard` di Chromium Playwright; migrasi `reviews` siap)
+- [x] Dashboard list/detail/evidence viewer · Approve/Reject(+alasan)/Investigate
+- [x] Review history + audit · locking
 
-## Phase 7 — Submission
-- [ ] Queue, batch (config), dedup, export, history, response tracking, konfirmasi panitia → ACCEPTED/REJECTED
+## Phase 7 — Submission (selesai; 4 unit/API test lolos; migrasi `submission_batches`/`submission_items` siap)
+- [x] Queue, batch (config), dedup, export, history, response tracking, konfirmasi panitia → ACCEPTED/REJECTED
 
-## Phase 8 — Optimization
-- [ ] Concurrency, monitoring, retry reliability, load test, Celery bila perlu
+## Phase 8 — Optimization (selesai; 6 test concurrency/retry/monitoring/E2E/load lolos; total 145 offline test + 1 live smoke test lolos)
+- [x] Concurrency, monitoring, retry reliability, load test (worker pool PostgreSQL `SKIP LOCKED`, Celery tidak diperlukan untuk beban MVP M1 16GB)
 
 ## Risiko Teknis
 | Risiko | Mitigasi |

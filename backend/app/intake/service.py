@@ -3,6 +3,7 @@
 import csv
 import io
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.normalize import InvalidTarget, normalize
-from app.db.models import Candidate, Observation, User
+from app.db.models import Candidate, Observation, User, utcnow
 from app.queue import jobs
 
 ANALYZE_JOB = "analyze_candidate"
@@ -30,7 +31,9 @@ def ingest(
     method: str,
     raw_ref: str | None = None,
     fetch_status: str = "ok",
+    observed_at: datetime | None = None,
     actor: User | None = None,
+    job_depth: int = 0,
     commit: bool = True,
 ) -> IngestResult:
     """Raise InvalidTarget jika input bukan kandidat domain yang valid."""
@@ -55,6 +58,7 @@ def ingest(
             candidate_id=cand.id,
             source=source,
             method=method,
+            observed_at=observed_at or utcnow(),
             raw_ref=raw_ref,
             fetch_status=fetch_status,
             original_input=raw[:2048],
@@ -63,7 +67,10 @@ def ingest(
         )
     )
     if created:
-        jobs.enqueue(db, ANALYZE_JOB, {"candidate_id": cand.id}, dedup_key=f"analyze:{cand.id}")
+        payload: dict[str, int] = {"candidate_id": cand.id}
+        if job_depth > 0:
+            payload["depth"] = job_depth
+        jobs.enqueue(db, ANALYZE_JOB, payload, dedup_key=f"analyze:{cand.id}")
     if commit:
         db.commit()
     return IngestResult(cand, created)

@@ -1,0 +1,96 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-judol}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-judol_local}
+      POSTGRES_DB: ${POSTGRES_DB:-judol_radar}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-judol} -d ${POSTGRES_DB:-judol_radar}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-judol}:${POSTGRES_PASSWORD:-judol_local}@db:5432/${POSTGRES_DB:-judol_radar}
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  searxng:
+    image: searxng/searxng:latest
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./searxng:/etc/searxng:rw
+    environment:
+      SEARXNG_BASE_URL: http://localhost:8080/
+    mem_limit: "512m"
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-judol}:${POSTGRES_PASSWORD:-judol_local}@db:5432/${POSTGRES_DB:-judol_radar}
+      SCREENSHOT_DIR: /app/data/screenshots
+      EVIDENCE_DIR: /app/data/evidence
+      SEARXNG_BASE_URL: http://searxng:8080
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      searxng:
+        condition: service_started
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-judol}:${POSTGRES_PASSWORD:-judol_local}@db:5432/${POSTGRES_DB:-judol_radar}
+      SCREENSHOT_DIR: /app/data/screenshots
+      EVIDENCE_DIR: /app/data/evidence
+      SEARXNG_BASE_URL: http://searxng:8080
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.cli", "run-worker"]
+    volumes:
+      - ./data:/app/data
+    shm_size: "512m"
+    mem_limit: "2g"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      searxng:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  pgdata:

@@ -165,10 +165,7 @@ def _extract_hidden_text(soup: BeautifulSoup, *, max_chars: int) -> str:
         if not isinstance(tag, Tag) or not _is_hidden_tag(tag):
             continue
         # Hindari menambahkan teks anak berulang kali: lewati jika leluhurnya juga hidden.
-        if any(
-            isinstance(anc, Tag) and _is_hidden_tag(anc)
-            for anc in list(tag.parents)[:3]
-        ):
+        if any(isinstance(anc, Tag) and _is_hidden_tag(anc) for anc in list(tag.parents)[:3]):
             continue
         text = _WHITESPACE_RE.sub(" ", tag.get_text(" ", strip=True)).strip()
         if not text:
@@ -306,10 +303,15 @@ def parse_html(html: str, base_url: str, *, max_text_chars: int = 20_000) -> Par
         img_alt = str(img.get("alt") or "").strip()[:200] if isinstance(img, Tag) else None
         img_w = _parse_int_attr(img.get("width")) if isinstance(img, Tag) else None
         img_h = _parse_int_attr(img.get("height")) if isinstance(img, Tag) else None
+        link_text = _WHITESPACE_RE.sub(" ", a.get_text(" ", strip=True))[:300]
+        if not link_text:
+            link_text = _WHITESPACE_RE.sub(
+                " ", str(a.get("aria-label") or a.get("title") or "")
+            ).strip()[:300]
         links.append(
             ExtractedLink(
                 url=href,
-                text=_WHITESPACE_RE.sub(" ", a.get_text(" ", strip=True))[:300],
+                text=link_text,
                 rel=rels,
                 is_external=bool(reg and base_reg and reg != base_reg),
                 host=h,

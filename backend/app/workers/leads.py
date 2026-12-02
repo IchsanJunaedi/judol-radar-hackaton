@@ -139,7 +139,7 @@ def extract_crawl_leads(
     for link in out.parsed.links:
         if not link.is_external:
             continue
-        text_and_url = f"{link.text} {link.url}"
+        text_and_url = f"{link.text} {link.image_alt or ''} {link.url}"
         if _CTA_OR_JUDOL_HINT_RE.search(text_and_url):
             _add(link.url, "crawl_outbound_cta")
 

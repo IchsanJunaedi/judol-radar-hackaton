@@ -223,6 +223,23 @@ def test_enqueue_infra_leads_strict_guards(db):
     assert enqueue_infra_leads(db, edu, out_edu, current_depth=0, settings=st, commit=True) == []
 
 
+def test_extract_leads_detects_image_alt_and_aria_label_cta():
+    from app.crawler.parser import parse_html
+
+    html = """
+    <html><body>
+      <a href="https://operator-img.com/reg"><img src="/btn.png" alt="Daftar Slot Gacor"></a>
+      <a href="https://operator-aria.com/login" aria-label="Login Member"></a>
+    </body></html>
+    """
+    parsed = parse_html(html, "https://amp.pages.dev/")
+    out = _make_output(links=parsed.links, risk_score=5.0, suspected_operator=True)
+    leads = extract_crawl_leads(out, source_url="https://amp.pages.dev/", max_leads=10)
+    hosts = [x.host for x in leads]
+    assert "operator-img.com" in hosts
+    assert "operator-aria.com" in hosts
+
+
 def test_infra_leads_use_persisted_graph_to_find_mirrors(db):
     """Regresi: graf satu-halaman tidak bisa menemukan mirror yang sudah diketahui DB.
 
@@ -258,9 +275,7 @@ def test_infra_leads_use_persisted_graph_to_find_mirrors(db):
     )
 
     # Kandidat B baru: edge halaman ini hanya menyebut IP yang sama.
-    parent_b = intake.ingest(
-        db, "https://mirror-b.xyz/", source="crtsh", method="ct_log"
-    ).candidate
+    parent_b = intake.ingest(db, "https://mirror-b.xyz/", source="crtsh", method="ct_log").candidate
     out_b = _make_output(
         url="https://mirror-b.xyz/", final_url="https://mirror-b.xyz/", risk_score=80.0
     )
@@ -276,14 +291,10 @@ def test_infra_leads_use_persisted_graph_to_find_mirrors(db):
     ]
 
     st = Settings(infra_lead_min_risk_score=50.0, infra_lead_max_per_candidate=5)
-    created = enqueue_infra_leads(
-        db, parent_b, out_b, current_depth=0, settings=st, commit=True
-    )
+    created = enqueue_infra_leads(db, parent_b, out_b, current_depth=0, settings=st, commit=True)
 
     # Tanpa graf persisten, `created` akan kosong (lihat audit P0 #2).
     assert "operator-a.xyz" in created
     mirror_id = db.scalar(select(Candidate.id).where(Candidate.host == "operator-a.xyz"))
-    obs = db.scalar(
-        select(Observation).where(Observation.candidate_id == mirror_id)
-    )
+    obs = db.scalar(select(Observation).where(Observation.candidate_id == mirror_id))
     assert obs is not None and obs.source == "infra_expansion"

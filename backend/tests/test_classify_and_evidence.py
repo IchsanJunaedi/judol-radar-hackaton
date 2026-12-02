@@ -207,10 +207,11 @@ def test_false_positive_detectors_reduce_scores_for_all_5_categories():
 
 
 def test_low_confidence_threat_intel_does_not_inflate_score():
-    benign = parse_html("<html><title>Toko Buku</title><body>Buku pelajaran.</body></html>", "https://buku.example.id/")
-    res = classify_page(
-        benign, source_confidence=ConfidenceLevel.LOW_GENERAL_THREAT_INTEL.value
+    benign = parse_html(
+        "<html><title>Toko Buku</title><body>Buku pelajaran.</body></html>",
+        "https://buku.example.id/",
     )
+    res = classify_page(benign, source_confidence=ConfidenceLevel.LOW_GENERAL_THREAT_INTEL.value)
     assert res.risk_score == 0.0
     assert any("confidence rendah" in r.lower() for r in res.reasons)
 
@@ -395,9 +396,7 @@ def test_hijacked_institution_is_victim_not_operator():
     res = classify_page(parse_html(HIJACK_VICTIM_HTML, "https://disdik.x.go.id/slot/"))
     assert res.possible_hijack_victim is True
     assert res.suspected_operator is False
-    assert FalsePositiveKind.HIJACK_VICTIM.value in [
-        s.kind.value for s in res.fp_signals
-    ]
+    assert FalsePositiveKind.HIJACK_VICTIM.value in [s.kind.value for s in res.fp_signals]
     assert any("hijack_victim" in r for r in res.reasons)
 
 
@@ -443,3 +442,18 @@ def test_hidden_injection_on_institution_flags_hijack_victim():
     res = classify_page(parse_html(html, "https://disdik.x.go.id/"))
     assert res.possible_hijack_victim is True
     assert res.suspected_operator is False
+
+
+def test_business_subpath_seo_hijack_marked_as_victim():
+    from app.classify import classify_page
+    from app.crawler.parser import parse_html
+
+    html = """
+    <html><head><title>Situs Mahjong Slot Gacor Hari Ini</title></head><body>
+      <p>Link slot gacor maxwin dan daftar rtp live pragmatic play hari ini.</p>
+    </body></html>
+    """
+    parsed = parse_html(html, "https://parisnails.example.com/pricing")
+    cls = classify_page(parsed)
+    assert cls.possible_hijack_victim is True
+    assert cls.suspected_operator is False

@@ -20,11 +20,11 @@ PROVIDER_REGISTRY: tuple[ProviderProfile, ...] = (
         display_name="Pragmatic Play",
         aliases=("pragmatic", "pp", "pragmaticplay"),
         search_queries=(
-            '"Pragmatic Play" slot gacor daftar',
+            'inurl:register "Pragmatic Play" "bonus"',
+            'inurl:daftar "Gates of Olympus"',
+            '"Pragmatic Play" "bonus rollingan" daftar',
             '"Gates of Olympus" slot login',
             '"Sweet Bonanza" pragmatic daftar',
-            '"link alternatif" "Pragmatic Play" slot',
-            'inurl:daftar "Gates of Olympus"',
         ),
         asset_domains=(
             "pragmaticplay.net",
@@ -52,11 +52,11 @@ PROVIDER_REGISTRY: tuple[ProviderProfile, ...] = (
         display_name="PG Soft",
         aliases=("pgsoft", "pg", "pocket games soft"),
         search_queries=(
+            'inurl:register "PG Soft" "bonus"',
+            'inurl:login "Mahjong Ways"',
             '"PG Soft" "Mahjong Ways" daftar',
             '"Mahjong Ways 2" slot login',
             '"Lucky Neko" pgsoft slot',
-            '"link alternatif" "PG Soft" slot',
-            'inurl:login "Mahjong Ways"',
         ),
         asset_domains=(
             "pgsoft-games.com",

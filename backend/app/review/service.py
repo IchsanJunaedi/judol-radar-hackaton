@@ -288,6 +288,26 @@ def change_candidate_status(
     candidate.locked_until = None
     candidate.version += 1
 
+    decision_label = (
+        ReviewDecision.REJECT.value
+        if target_status == CandidateStatus.REJECTED
+        else ReviewDecision.APPROVE.value
+        if target_status == CandidateStatus.REVIEWED
+        else f"status:{target_status.value.lower()}"
+    )
+    review_row = Review(
+        candidate_id=candidate.id,
+        reviewer_user_id=actor.id,
+        decision=decision_label,
+        decision_source="reviewer",
+        from_status=cur.value,
+        to_status=target_status.value,
+        reason=clean_reason if target_status == CandidateStatus.REJECTED else None,
+        notes=clean_reason if target_status != CandidateStatus.REJECTED else None,
+    )
+    db.add(review_row)
+    db.flush()
+
     auth.audit(
         db,
         actor,
@@ -295,6 +315,7 @@ def change_candidate_status(
         "candidate",
         candidate.id,
         {
+            "review_id": review_row.id,
             "from_status": cur.value,
             "to_status": target_status.value,
             "reason": clean_reason,

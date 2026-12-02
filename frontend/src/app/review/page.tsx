@@ -697,7 +697,7 @@ function ReviewWorkbench() {
                       disabled={
                         actionBusy ||
                         detail.candidate.status === "ACCEPTED" ||
-                        targetStatus === detail.candidate.status
+                        (targetStatus === detail.candidate.status && !reasonOrNotes.trim())
                       }
                       className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#4FFFDC]/60 bg-[#4FFFDC]/15 px-3 py-1.5 font-display text-xs font-bold text-[#4FFFDC] transition hover:bg-[#4FFFDC]/25 disabled:cursor-not-allowed disabled:opacity-40"
                     >

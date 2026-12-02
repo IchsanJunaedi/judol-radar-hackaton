@@ -18,6 +18,7 @@ from app.db.models import (
     CrawlRun,
     Job,
     JobStatus,
+    Observation,
     Review,
     Role,
     SubmissionBatch,
@@ -398,6 +399,63 @@ def discovery_live_status(
             }
             for a in recent_audits
         ],
+    }
+
+
+@router.get("/discovery/twitter-results")
+def list_twitter_results(
+    limit: int = 200,
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> dict:
+    """Daftar link & akun X hasil source `twitter_x` (kandidat tetap masuk alur /review)."""
+    import re
+
+    capped = max(1, min(limit, 500))
+    rows = db.execute(
+        select(Observation, Candidate)
+        .join(Candidate, Candidate.id == Observation.candidate_id)
+        .where(Observation.source == "twitter_x")
+        .order_by(Observation.id.desc())
+        .limit(capped)
+    ).all()
+
+    uname_re = re.compile(r"https?://(?:x|twitter)\.com/([^/]+)/status/", re.IGNORECASE)
+    items: list[dict] = []
+    accounts: set[str] = set()
+    evidence_ready = 0
+    seen_cids: set[int] = set()
+
+    for obs, cand in rows:
+        m = uname_re.search(obs.raw_ref or "")
+        username = m.group(1) if m else "-"
+        if username != "-":
+            accounts.add(username.lower())
+        if cand.id not in seen_cids:
+            seen_cids.add(cand.id)
+            if cand.status == CandidateStatus.EVIDENCE_READY.value:
+                evidence_ready += 1
+        items.append(
+            {
+                "observation_id": obs.id,
+                "candidate_id": cand.id,
+                "host": cand.host,
+                "first_url": cand.first_url,
+                "status": cand.status,
+                "risk_score": cand.risk_score,
+                "username": username,
+                "tweet_url": obs.raw_ref,
+                "was_duplicate": obs.was_duplicate,
+                "observed_at": obs.observed_at.isoformat(),
+            }
+        )
+
+    return {
+        "total_links": len(items),
+        "unique_candidates": len(seen_cids),
+        "total_accounts": len(accounts),
+        "evidence_ready_count": evidence_ready,
+        "items": items,
     }
 
 

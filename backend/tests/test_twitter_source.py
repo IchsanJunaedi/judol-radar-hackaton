@@ -47,3 +47,70 @@ def test_twitter_x_extracts_urls_and_author_metadata():
     ]
     assert res.records[0].metadata["author_username"] == "agen_slot88"
     assert res.records[0].raw_ref == "https://x.com/agen_slot88/status/12345"
+
+
+def test_twitter_x_pulls_user_timeline_pagination_and_default_keywords():
+    calls: list[tuple[str, str]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append((req.url.path, req.url.params.get("cursor", "")))
+        if req.url.path.endswith("/advanced_search"):
+            return httpx.Response(
+                200,
+                json={
+                    "tweets": [
+                        {
+                            "id": "1",
+                            "url": "https://x.com/promo_bot/status/1",
+                            "text": "link gacor https://awal1.com/reg",
+                            "author": {"userName": "promo_bot"},
+                        }
+                    ]
+                },
+            )
+        if req.url.path.endswith("/last_tweets"):
+            cur = req.url.params.get("cursor", "")
+            if cur == "":
+                return httpx.Response(
+                    200,
+                    json={
+                        "tweets": [
+                            {
+                                "id": "2",
+                                "url": "https://x.com/promo_bot/status/2",
+                                "text": "daftar https://page1.com/login",
+                            }
+                        ],
+                        "has_next_page": True,
+                        "next_cursor": "c2",
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "tweets": [
+                        {
+                            "id": "3",
+                            "url": "https://x.com/promo_bot/status/3",
+                            "text": "bonus https://page2.com/daftar",
+                        }
+                    ],
+                    "has_next_page": False,
+                },
+            )
+        return httpx.Response(404)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    st = Settings(
+        twitterapi_io_key="test_key",
+        twitter_max_pages_per_user=2,
+        twitter_max_users_per_run=2,
+    )
+    src = TwitterApiIoSource(settings=st, client=client)
+    res = src.discover(None, limit=100)
+    assert res.fetch_status == FetchStatus.OK
+    targets = [r.raw_target for r in res.records]
+    assert "https://awal1.com/reg" in targets
+    assert "https://page1.com/login" in targets
+    assert "https://page2.com/daftar" in targets
+    assert any(p.endswith("/last_tweets") and c == "c2" for p, c in calls)

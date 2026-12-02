@@ -6,6 +6,7 @@ import type {
   DiscoveryLiveStatus,
   DiscoveryRunReport,
   DiscoverySourceInfo,
+  TwitterResultsResponse,
   IntakeBatchSummary,
   IntakeOneResult,
   JobStats,
@@ -124,6 +125,9 @@ export const fetchDiscoverySources = (token: string) =>
 
 export const fetchDiscoveryLiveStatus = (token: string) =>
   apiRequest<DiscoveryLiveStatus>("/api/discovery/live-status", token);
+
+export const fetchTwitterResults = (token: string, limit = 200) =>
+  apiRequest<TwitterResultsResponse>(`/api/discovery/twitter-results?limit=${limit}`, token);
 
 export const runDiscovery = (
   token: string,

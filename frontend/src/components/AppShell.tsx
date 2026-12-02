@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   FileCheck2,
+  Globe,
   KeyRound,
   LogOut,
   Menu,
@@ -46,6 +47,15 @@ const NAV_ITEMS: NavItem[] = [
     titleMuted: "& Intake",
     description: "Sumber discovery, intake URL & CSV",
     icon: SearchCode,
+    roles: ["admin", "reviewer"],
+  },
+  {
+    href: "/x-results",
+    label: "Hasil X",
+    titlePrimary: "Hasil",
+    titleMuted: "X / Twitter",
+    description: "Akun & link hasil scrape X",
+    icon: Globe,
     roles: ["admin", "reviewer"],
   },
   {

@@ -96,6 +96,9 @@ class Settings(BaseSettings):
     brave_search_api_key: SecretStr = SecretStr("")
     searxng_base_url: str = ""
     twitterapi_io_key: SecretStr = SecretStr("")
+    twitter_max_pages_per_user: int = 5
+    twitter_max_users_per_run: int = 5
+    twitter_default_queries: str = '"link gacor","link cuan","togel"'
     google_cse_api_key: SecretStr = SecretStr("")
     google_cse_cx: str = ""
 

@@ -250,9 +250,7 @@ class PlaywrightEngine:
                         observed_requests=observed,
                         elapsed_ms=int((time.monotonic() - started) * 1000),
                         error=(
-                            None
-                            if fetch_status == CrawlFetchStatus.OK
-                            else f"HTTP {status_code}"
+                            None if fetch_status == CrawlFetchStatus.OK else f"HTTP {status_code}"
                         ),
                     )
                 finally:

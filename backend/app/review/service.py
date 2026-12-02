@@ -190,9 +190,7 @@ def submit_review(
 
     elif decision == ReviewDecision.INVESTIGATE:
         if cur not in _INVESTIGATE_ALLOWED_STATUSES:
-            raise ReviewValidationError(
-                f"cannot mark investigate from status {cur.value}"
-            )
+            raise ReviewValidationError(f"cannot mark investigate from status {cur.value}")
         target = cur
         candidate.needs_investigation = True
 
@@ -320,9 +318,13 @@ def build_candidate_detail(
                 except (OSError, ValueError):
                     latest_bundle = None
 
-    # Relasi infrastruktur dari graf in-memory
+    # Relasi infrastruktur dari graf in-memory (skip-list CDN/shared-hosting diterapkan).
     graph = InfraGraph.from_db(db)
     related = graph.related_domains(candidate.host)
+
+    # Ringkasan terstruktur untuk reviewer: provider fingerprint, RDAP, redirect final, DNS/TLS.
+    # UI tidak perlu mem-parsing JSON mentah bundle untuk data yang paling sering dipakai.
+    review_summary = _build_review_summary(latest_bundle)
 
     return {
         "candidate": {
@@ -381,6 +383,7 @@ def build_candidate_detail(
             for e in evs
         ],
         "latest_bundle": latest_bundle,
+        "review_summary": review_summary,
         "screenshot_url": f"/api/candidates/{candidate.id}/screenshot" if has_screenshot else None,
         "infra_relations": [
             {
@@ -406,6 +409,118 @@ def build_candidate_detail(
             }
             for rev, uname in rev_rows
         ],
+    }
+
+
+def _build_review_summary(bundle: dict[str, Any] | None) -> dict[str, Any]:
+    """Rangkum data bukti yang paling dibutuhkan reviewer, dari bundle evidence terbaru.
+
+    Field yang tidak tersedia dikembalikan sebagai None/[] agar UI dapat menampilkan
+    "belum ada data" secara eksplisit, bukan menyembunyikan bagian.
+    """
+    if not isinstance(bundle, dict):
+        return {
+            "providers": [],
+            "provider_highest_confidence": None,
+            "rdap": None,
+            "redirect": None,
+            "dns": None,
+            "tls": None,
+            "ad_network_domains": [],
+            "ad_landing_leads": [],
+            "likely_false_positive": None,
+            "possible_hijack_victim": None,
+            "suspected_operator": None,
+            "priority": None,
+        }
+
+    providers_raw = bundle.get("provider_fingerprints") or {}
+    providers = [
+        {
+            "name": m.get("provider_name"),
+            "slug": m.get("provider_slug"),
+            "confidence": m.get("confidence"),
+            "technical_hits": list(m.get("technical_hits") or [])[:5],
+            "content_hits": list(m.get("content_hits") or [])[:5],
+        }
+        for m in (providers_raw.get("matches") or [])
+        if isinstance(m, dict)
+    ]
+
+    rdap_raw = bundle.get("rdap") or None
+    rdap = (
+        {
+            "registrar": rdap_raw.get("registrar"),
+            "registered_at": rdap_raw.get("registered_at"),
+            "expires_at": rdap_raw.get("expires_at"),
+            "statuses": list(rdap_raw.get("statuses") or [])[:6],
+            "nameservers": list(rdap_raw.get("nameservers") or [])[:6],
+            "fetch_status": rdap_raw.get("fetch_status"),
+        }
+        if isinstance(rdap_raw, dict)
+        else None
+    )
+
+    redir_raw = bundle.get("redirect_chain") or None
+    redirect = (
+        {
+            "initial_url": redir_raw.get("initial_url"),
+            "final_url": redir_raw.get("final_url"),
+            "hop_count": redir_raw.get("hop_count"),
+            "crossed_registrable_domain": redir_raw.get("crossed_registrable_domain"),
+            "domains_visited": list(redir_raw.get("domains_visited") or [])[:8],
+            "meta_refresh_url": redir_raw.get("meta_refresh_url"),
+        }
+        if isinstance(redir_raw, dict)
+        else None
+    )
+
+    dns_raw = bundle.get("dns") or None
+    dns = (
+        {
+            "a": list(dns_raw.get("a") or [])[:6],
+            "aaaa": list(dns_raw.get("aaaa") or [])[:4],
+            "ns": list(dns_raw.get("ns") or [])[:6],
+            "cname": list(dns_raw.get("cname") or [])[:4],
+        }
+        if isinstance(dns_raw, dict)
+        else None
+    )
+
+    tls_raw = bundle.get("tls") or None
+    tls = (
+        {
+            "issuer_cn": tls_raw.get("issuer_cn"),
+            "issuer_org": tls_raw.get("issuer_org"),
+            "not_after": tls_raw.get("not_after"),
+            "sha256_fingerprint": tls_raw.get("sha256_fingerprint"),
+            "san_domains": list(tls_raw.get("san_domains") or [])[:8],
+            "fetch_status": tls_raw.get("fetch_status"),
+        }
+        if isinstance(tls_raw, dict)
+        else None
+    )
+
+    ad_raw = bundle.get("ad_analysis") or {}
+
+    return {
+        "providers": providers,
+        "provider_highest_confidence": providers_raw.get("highest_confidence")
+        if isinstance(providers_raw, dict)
+        else None,
+        "rdap": rdap,
+        "redirect": redirect,
+        "dns": dns,
+        "tls": tls,
+        "ad_network_domains": list(ad_raw.get("ad_network_domains") or [])[:8]
+        if isinstance(ad_raw, dict)
+        else [],
+        "ad_landing_leads": list(ad_raw.get("landing_leads") or [])[:8]
+        if isinstance(ad_raw, dict)
+        else [],        "likely_false_positive": bundle.get("likely_false_positive"),
+        "possible_hijack_victim": bundle.get("possible_hijack_victim"),
+        "suspected_operator": bundle.get("suspected_operator"),
+        "priority": bundle.get("priority"),
     }
 
 

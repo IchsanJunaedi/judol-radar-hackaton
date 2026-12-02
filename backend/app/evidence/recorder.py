@@ -28,6 +28,31 @@ from app.providers.analyzer import ProviderFingerprintReport
 _SAFE_NAME_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 MAX_HTML_SNIPPET_CHARS = 100_000
 
+# Ambang EVIDENCE_READY: hanya crawl yang benar-benar menghasilkan halaman yang layak
+# ditinjau. Tanpa ini, target mati/timeout/SSRF-blocked tetap masuk antrean review dengan
+# risk_score 0 dan halaman kosong (audit P0 #3).
+_EVIDENCE_READY_STATUSES = frozenset({"ok"})
+
+
+def is_reviewable_crawl(crawl_status: str) -> bool:
+    """True jika hasil crawl punya konten nyata sehingga layak dipromosikan EVIDENCE_READY."""
+    return (crawl_status or "").strip().lower() in _EVIDENCE_READY_STATUSES
+
+
+def is_reviewable_evidence(
+    crawl_status: str,
+    risk_score: float | None,
+    *,
+    suspected_operator: bool = False,
+    min_risk: float = 50.0,
+) -> bool:
+    """Crawl OK + sinyal cukup kuat untuk antrean manusia (bukan sekadar hostname/token CT)."""
+    if not is_reviewable_crawl(crawl_status):
+        return False
+    if suspected_operator:
+        return True
+    return (risk_score or 0.0) >= min_risk
+
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
@@ -71,6 +96,7 @@ class EvidenceBundle:
     false_positive_kinds: list[str] = field(default_factory=list)
     suspected_operator: bool = False
     likely_false_positive: bool = False
+    possible_hijack_victim: bool = False
     disclaimer: str = RISK_SCORE_DISCLAIMER
     recorded_at: str = field(default_factory=lambda: _utcnow().isoformat())
 
@@ -142,6 +168,7 @@ def build_evidence_bundle(
         false_positive_kinds=list(classification.false_positive_kinds),
         suspected_operator=classification.suspected_operator,
         likely_false_positive=classification.likely_false_positive,
+        possible_hijack_victim=classification.possible_hijack_victim,
         disclaimer=classification.disclaimer,
     )
 
@@ -268,6 +295,7 @@ class EvidenceRecorder:
                     "false_positive_kinds": bundle.false_positive_kinds,
                     "suspected_operator": bundle.suspected_operator,
                     "likely_false_positive": bundle.likely_false_positive,
+                    "possible_hijack_victim": bundle.possible_hijack_victim,
                     "disclaimer": bundle.disclaimer,
                 },
             )
@@ -365,7 +393,17 @@ class EvidenceRecorder:
             )
             cur = CandidateStatus.ANALYZED
 
-        if cur == CandidateStatus.ANALYZED and files is not None:
+        # EVIDENCE_READY hanya untuk crawl yang menghasilkan halaman nyata. Target mati,
+        # timeout, SSRF-blocked, atau ditolak robots tetap di ANALYZED dengan alasan eksplisit
+        # agar tidak mengisi antrean review operator dengan halaman kosong.
+        min_review_risk = get_settings().evidence_min_risk_for_review
+        reviewable = is_reviewable_evidence(
+            crawl_status,
+            bundle.risk_score,
+            suspected_operator=bundle.suspected_operator,
+            min_risk=min_review_risk,
+        )
+        if cur == CandidateStatus.ANALYZED and files is not None and reviewable:
             check_transition(cur, CandidateStatus.EVIDENCE_READY)
             candidate.status = CandidateStatus.EVIDENCE_READY.value
             candidate.version += 1

@@ -203,3 +203,54 @@ def test_expansion_controller_enforces_depth_fanout_and_budget():
     res2 = ctrl2.expand(g, ["d0.example.com"])
     assert len(res2.leads) == 2
     assert res2.stats["budget_capped"] >= 1
+
+
+def test_related_domains_skips_shared_dns_noise_but_keeps_real_siblings():
+    """Regresi P1 #11: reviewer tidak boleh dibanjiri domain yang hanya berbagi DNS parking."""
+    from app.infra.graph import EdgeType, InfraEdgeRecord, InfraGraph, NodeType
+
+    g = InfraGraph()
+    for i in range(30):
+        g.add_edge(
+            InfraEdgeRecord(
+                NodeType.DOMAIN,
+                f"site{i}.com",
+                NodeType.NAMESERVER,
+                "ns1.dns-parking.com",
+                EdgeType.USES_NS,
+                "dns",
+            )
+        )
+    g.add_edge(
+        InfraEdgeRecord(
+            NodeType.DOMAIN,
+            "kandidat.xyz",
+            NodeType.NAMESERVER,
+            "ns1.dns-parking.com",
+            EdgeType.USES_NS,
+            "dns",
+        )
+    )
+    g.add_edge(
+        InfraEdgeRecord(
+            NodeType.DOMAIN,
+            "kandidat.xyz",
+            NodeType.NAMESERVER,
+            "ns1.private-registrar.net",
+            EdgeType.USES_NS,
+            "dns",
+        )
+    )
+    g.add_edge(
+        InfraEdgeRecord(
+            NodeType.DOMAIN,
+            "mirror-nyata.xyz",
+            NodeType.NAMESERVER,
+            "ns1.private-registrar.net",
+            EdgeType.USES_NS,
+            "dns",
+        )
+    )
+
+    domains = [r.domain for r in g.related_domains("kandidat.xyz")]
+    assert domains == ["mirror-nyata.xyz"]

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from bs4 import BeautifulSoup
+
 from app.crawler.parser import ParsedPage
 from app.providers.registry import PROVIDER_REGISTRY, ProviderProfile
 
@@ -90,21 +92,47 @@ def _match_profile(
     )
 
 
+def _loaded_resource_blob(raw_html: str) -> str:
+    """Teks dari resource yang benar-benar dimuat: src iframe/script + isi script inline.
+
+    Sengaja tidak memindai seluruh dokumen: `<a href="https://pragmaticplay.com">` hanyalah
+    tautan rujukan (artikel review/berita), bukan bukti game provider dimuat halaman.
+    """
+    if not raw_html:
+        return ""
+    soup = BeautifulSoup(raw_html[:200_000], "html.parser")
+    parts: list[str] = []
+    for frame in soup.find_all("iframe"):
+        src = str(frame.get("src") or "").strip()
+        if src:
+            parts.append(src)
+    for script in soup.find_all("script"):
+        src = str(script.get("src") or "").strip()
+        if src:
+            parts.append(src)
+        body = script.string or ""
+        if body:
+            parts.append(body[:20_000])
+    return "\n".join(parts).lower()
+
+
 def analyze_provider_fingerprints(
     parsed: ParsedPage,
     *,
     raw_html: str = "",
     ad_report: AdAnalysisReport | None = None,
 ) -> ProviderFingerprintReport:
+    # Aset teknis = resource yang benar-benar DI-LOAD halaman (iframe, script, iklan).
+    # Link anchor ke situs vendor (mis. artikel review yang menautkan pragmaticplay.com)
+    # sengaja tidak dihitung: itu referensi, bukan bukti integrasi operator (audit P1 #9).
     resource_urls: list[str] = [
         *(f.src for f in parsed.iframes if f.src),
         *(s.src for s in parsed.scripts if s.src),
-        *(lk.url for lk in parsed.links if lk.url),
     ]
     if ad_report is not None:
         resource_urls.extend(item.url for item in ad_report.items)
 
-    raw_html_lower = (raw_html or "")[:200_000].lower()
+    raw_html_lower = _loaded_resource_blob(raw_html)
     text_lower = f"{parsed.title}\n{parsed.visible_text}".lower()
 
     matches: list[ProviderMatch] = []

@@ -11,6 +11,7 @@ from app.discovery.base import (
     RateLimitError,
     SourceNotConfiguredError,
 )
+from app.discovery.noise_filter import NoiseDecision, classify_discovery_noise
 from app.discovery.rate_limit import QuotaManager, TokenBucketRateLimiter
 from app.discovery.registry import SourceRegistry
 from app.discovery.reports import ReportParseError, build_community_records, parse_public_report
@@ -33,6 +34,7 @@ __all__ = [
     "DiscoveryRunner",
     "DiscoverySource",
     "FetchStatus",
+    "NoiseDecision",
     "QuotaExhaustedError",
     "QuotaManager",
     "RateLimitError",
@@ -41,6 +43,7 @@ __all__ = [
     "SourceRegistry",
     "TokenBucketRateLimiter",
     "build_community_records",
+    "classify_discovery_noise",
     "build_default_registry",
     "get_default_registry",
     "ingest_records",

@@ -1,5 +1,7 @@
 """Provider-Based Discovery: cari kandidat domain lewat nama/game provider di search engine."""
 
+from collections.abc import Callable
+
 import httpx
 
 from app.core.config import Settings, get_settings
@@ -33,10 +35,25 @@ class ProviderDiscoverySource(DiscoverySource):
         settings: Settings | None = None,
         client: httpx.Client | None = None,
         search_sources: list[DiscoverySource] | None = None,
+        backend_runner: Callable[[DiscoverySource, str, int], DiscoveryResult] | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         self._client = client
         self._search_sources = search_sources
+        # Opsional: pemanggil (SourceRegistry) dapat menyuntik runner yang menerapkan rate
+        # limiter & kuota per backend hulu. Tanpa runner, adapter memanggil backend langsung.
+        self._backend_runner = backend_runner
+
+    def set_backend_runner(
+        self, runner: Callable[[DiscoverySource, str, int], DiscoveryResult] | None
+    ) -> None:
+        """Dipakai SourceRegistry agar setiap panggilan backend hulu menagih kuota/rate."""
+        self._backend_runner = runner
+
+    def _run_backend(self, backend: DiscoverySource, query: str, limit: int) -> DiscoveryResult:
+        if self._backend_runner is not None:
+            return self._backend_runner(backend, query, limit)
+        return backend.discover(query, limit=limit)
 
     def _active_backends(self) -> list[DiscoverySource]:
         if self._search_sources is not None:
@@ -72,21 +89,33 @@ class ProviderDiscoverySource(DiscoverySource):
 
         backend = backends[0]
         target_limit = max(1, min(limit, 50))
-        per_query_limit = max(5, min(20, target_limit))
+        query_count = sum(len(p.search_queries) for p in profiles)
+        # Bagi kuota `limit` ke tiap query; hindari floor 5 yang memotong hasil per permintaan.
+        per_query_limit = min(20, max(1, (target_limit + query_count - 1) // max(1, query_count)))
         now = utcnow()
         seen: set[str] = set()
         records: list[DiscoveryRecord] = []
         last_error: str | None = None
         last_status = FetchStatus.EMPTY
+        stopped_early = False
 
         for profile in profiles:
             for q in profile.search_queries:
                 if len(records) >= target_limit:
                     break
-                res = backend.discover(q, limit=per_query_limit)
+                res = self._run_backend(backend, q, per_query_limit)
                 last_status = res.fetch_status
                 if res.error:
                     last_error = res.error
+                # Backend hulu sedang rate-limited / kuota habis: berhenti menembak query
+                # berikutnya agar tidak memperparah blokir.
+                if res.fetch_status in (
+                    FetchStatus.RATE_LIMITED,
+                    FetchStatus.QUOTA_EXHAUSTED,
+                    FetchStatus.NOT_CONFIGURED,
+                ):
+                    stopped_early = True
+                    break
                 for rec in res.records:
                     key = rec.raw_target.lower()
                     if key in seen:
@@ -111,7 +140,7 @@ class ProviderDiscoverySource(DiscoverySource):
                     )
                     if len(records) >= target_limit:
                         break
-            if len(records) >= target_limit:
+            if len(records) >= target_limit or stopped_early:
                 break
 
         if records:

@@ -155,9 +155,7 @@ def create_submission_batch(
     last_ts = last_batch_created_at
     if not skip_db_cooldown_lookup and last_ts is None:
         last_ts = db.scalar(
-            select(SubmissionBatch.created_at)
-            .order_by(SubmissionBatch.created_at.desc())
-            .limit(1)
+            select(SubmissionBatch.created_at).order_by(SubmissionBatch.created_at.desc()).limit(1)
         )
     check_batch_cooldown(last_ts, interval_seconds=interval, now=ts)
 

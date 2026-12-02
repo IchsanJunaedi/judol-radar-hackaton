@@ -127,9 +127,7 @@ class OtxSource(DiscoverySource):
             if not isinstance(pulse, dict):
                 continue
             pulse_id = pulse.get("id")
-            pulse_ref = (
-                f"https://otx.alienvault.com/pulse/{pulse_id}" if pulse_id else raw_ref
-            )
+            pulse_ref = f"https://otx.alienvault.com/pulse/{pulse_id}" if pulse_id else raw_ref
             indicators = pulse.get("indicators") or []
             if not isinstance(indicators, list):
                 continue

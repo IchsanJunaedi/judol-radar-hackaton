@@ -137,6 +137,9 @@ _OP_LINK_HINTS = (
 )
 
 _WORD_BOUNDARY_CACHE: dict[str, re.Pattern[str]] = {}
+_DOMAIN_TOKEN_CACHE: dict[str, re.Pattern[str]] = {}
+# Pemisah label domain / segmen path. Token harus utuh di antara pemisah ini.
+_DOMAIN_TOKEN_SEP = ".-_/?&=#:%"
 
 
 def _phrase_in_text(phrase: str, text_lower: str) -> bool:
@@ -145,6 +148,22 @@ def _phrase_in_text(phrase: str, text_lower: str) -> bool:
         pat = re.compile(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])")
         _WORD_BOUNDARY_CACHE[phrase] = pat
     return pat.search(text_lower) is not None
+
+
+def _has_domain_token(token: str, host_url_lower: str) -> bool:
+    """True bila `token` muncul sebagai bagian utuh label domain/segmen URL.
+
+    `slot-gacor.xyz` cocok untuk "slot"; `slot88.com` juga cocok (pola brand+angka yang
+    lazim dipakai operator); tetapi `alphabet.com` TIDAK cocok untuk "bet".
+    """
+    pat = _DOMAIN_TOKEN_CACHE.get(token)
+    if pat is None:
+        sep = re.escape(_DOMAIN_TOKEN_SEP)
+        # Harus dimulai di awal/tepat setelah pemisah; boleh diikuti akhir, pemisah,
+        # atau angka (mis. slot88, dewa88, togel999).
+        pat = re.compile(rf"(?:^|[{sep}]){re.escape(token)}(?:$|[{sep}]|\d)")
+        _DOMAIN_TOKEN_CACHE[token] = pat
+    return pat.search(host_url_lower) is not None
 
 
 def evaluate_positive_signals(
@@ -184,9 +203,11 @@ def evaluate_positive_signals(
                 )
             )
 
-    # 3. Domain / URL lexical signals (bobot sedang; nama domain saja tidak cukup)
+    # 3. Domain / URL lexical signals (bobot sedang; nama domain saja tidak cukup).
+    # Token harus cocok sebagai bagian label domain/segmen path utuh, bukan substring bebas:
+    # "alphabet.com"/"betterhelp.com" tidak boleh dianggap token "bet" (audit P1 #10).
     host_url = f"{parsed.base_host or ''} {parsed.base_url}".lower()
-    matched_dom_tokens = [tok for tok in _DOMAIN_TOKENS if tok in host_url]
+    matched_dom_tokens = [tok for tok in _DOMAIN_TOKENS if _has_domain_token(tok, host_url)]
     if matched_dom_tokens:
         sample = ", ".join(matched_dom_tokens[:4])
         hits.append(
@@ -263,5 +284,28 @@ def evaluate_positive_signals(
                 description="Terdapat pola redirect lintas domain / pengalihan halaman",
             )
         )
+
+    # 5. Konten judol yang disembunyikan CSS (ciri injeksi SEO-hijack pada situs korban).
+    # Sengaja kategori terpisah: bukti ini tidak terlihat di screenshot, jadi reviewer harus
+    # tahu bahwa sinyalnya berasal dari teks tersembunyi.
+    hidden_low = (parsed.hidden_text or "").lower()
+    if hidden_low:
+        hidden_hits = [
+            phrase for phrase, _ in _CORE_GAMBLING_PHRASES if _phrase_in_text(phrase, hidden_low)
+        ]
+        if hidden_hits:
+            sample = ", ".join(hidden_hits[:4])
+            hits.append(
+                SignalHit(
+                    code="structure_hidden_injection",
+                    category="page_structure",
+                    weight=10.0,
+                    evidence=f"teks judol disembunyikan CSS ({len(hidden_hits)} frasa: {sample})",
+                    description=(
+                        "Konten perjudian tersembunyi di DOM (tidak terlihat pengunjung) — "
+                        "indikasi injeksi pihak ketiga / SEO-hijack"
+                    ),
+                )
+            )
 
     return hits

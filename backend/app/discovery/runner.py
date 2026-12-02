@@ -11,6 +11,7 @@ from app.core.config import Settings, get_settings
 from app.core.normalize import InvalidTarget
 from app.db.models import User
 from app.discovery.base import DiscoveryRecord, FetchStatus
+from app.discovery.noise_filter import classify_discovery_noise
 from app.discovery.registry import SourceRegistry
 from app.discovery.sources import (
     BraveSearchSource,
@@ -56,7 +57,9 @@ class DiscoveryRunReport:
     created: int = 0
     duplicates: int = 0
     invalid: int = 0
+    filtered_noise: int = 0
     invalid_samples: list[dict] = field(default_factory=list)
+    noise_samples: list[dict] = field(default_factory=list)
     raw_ref: str | None = None
     error: str | None = None
     retry_after_seconds: float | None = None
@@ -69,11 +72,30 @@ def ingest_records(
     *,
     actor: User | None = None,
     commit: bool = True,
+    filter_noise: bool = True,
 ) -> intake.BatchSummary:
-    """Ingest kumpulan DiscoveryRecord ke candidates/observations dengan provenance per item."""
+    """Ingest kumpulan DiscoveryRecord ke candidates/observations dengan provenance per item.
+
+    Secara default, target yang jelas bukan operator (vendor resmi, media, regulator,
+    platform) disaring sebelum intake dan dihitung di `filtered_noise`. Tujuannya agar
+    antrean review tidak dipenuhi halaman seperti Wikipedia atau situs vendor (audit P0 #6).
+    """
     summary = intake.BatchSummary()
     for rec in records:
         summary.total += 1
+        if filter_noise:
+            noise = classify_discovery_noise(rec.raw_target)
+            if noise.rejected:
+                summary.filtered_noise += 1
+                if len(summary.noise_samples) < 20:
+                    summary.noise_samples.append(
+                        {
+                            "input": rec.raw_target[:200],
+                            "reason": noise.reason,
+                            "source": rec.source,
+                        }
+                    )
+                continue
         try:
             with db.begin_nested():
                 res = intake.ingest(
@@ -135,6 +157,7 @@ class DiscoveryRunner:
                 "created": summary.created,
                 "duplicates": summary.duplicates,
                 "invalid": summary.invalid,
+                "filtered_noise": summary.filtered_noise,
                 "error": result.error,
             },
         )
@@ -147,7 +170,9 @@ class DiscoveryRunner:
             created=summary.created,
             duplicates=summary.duplicates,
             invalid=summary.invalid,
+            filtered_noise=summary.filtered_noise,
             invalid_samples=summary.invalid_samples,
+            noise_samples=summary.noise_samples,
             raw_ref=result.raw_ref,
             error=result.error,
             retry_after_seconds=result.retry_after_seconds,

@@ -217,3 +217,35 @@ def test_safe_fetch_enforces_streaming_size_cap():
                 resolver=lambda h, p: ["93.184.216.34"],
                 client=client,
             )
+
+
+def test_safe_fetch_rejects_oversize_content_length_header():
+    """Regresi: raise di dalam `try/except ValueError` membuat cap Content-Length mati total."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        # Body kecil, tetapi header mengaku besar (respons chunked/streaming dianggap besar).
+        return httpx.Response(200, headers={"Content-Length": "999999999"}, content=b"x" * 10)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ResponseTooLargeError) as exc:
+            safe_fetch(
+                "https://big.example.com/",
+                max_bytes=1000,
+                resolver=lambda h, p: ["93.184.216.34"],
+                client=client,
+            )
+        assert exc.value.max_bytes == 1000
+
+
+def test_safe_fetch_ignores_malformed_content_length():
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Length": "not-a-number"}, content=b"ok")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        resp = safe_fetch(
+            "https://ok.example.com/",
+            max_bytes=1000,
+            resolver=lambda h, p: ["93.184.216.34"],
+            client=client,
+        )
+    assert resp.body == b"ok"

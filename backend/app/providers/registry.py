@@ -23,6 +23,8 @@ PROVIDER_REGISTRY: tuple[ProviderProfile, ...] = (
             '"Pragmatic Play" slot gacor daftar',
             '"Gates of Olympus" slot login',
             '"Sweet Bonanza" pragmatic daftar',
+            '"link alternatif" "Pragmatic Play" slot',
+            'inurl:daftar "Gates of Olympus"',
         ),
         asset_domains=(
             "pragmaticplay.net",
@@ -53,6 +55,8 @@ PROVIDER_REGISTRY: tuple[ProviderProfile, ...] = (
             '"PG Soft" "Mahjong Ways" daftar',
             '"Mahjong Ways 2" slot login',
             '"Lucky Neko" pgsoft slot',
+            '"link alternatif" "PG Soft" slot',
+            'inurl:login "Mahjong Ways"',
         ),
         asset_domains=(
             "pgsoft-games.com",
@@ -81,6 +85,7 @@ PROVIDER_REGISTRY: tuple[ProviderProfile, ...] = (
         search_queries=(
             '"Habanero" "Koi Gate" slot daftar',
             '"Hot Hot Fruit" habanero login',
+            '"link alternatif" habanero slot',
         ),
         asset_domains=(
             "habanerosystems.com",
@@ -106,6 +111,7 @@ PROVIDER_REGISTRY: tuple[ProviderProfile, ...] = (
         search_queries=(
             '"Playtech" "Age of the Gods" slot daftar',
             '"Playtech" casino online login',
+            'inurl:daftar playtech slot',
         ),
         asset_domains=(
             "playtech.com",
@@ -131,6 +137,7 @@ PROVIDER_REGISTRY: tuple[ProviderProfile, ...] = (
         search_queries=(
             '"Microgaming" "Mega Moolah" slot daftar',
             '"Microgaming" slot online login',
+            '"Mega Moolah" link alternatif',
         ),
         asset_domains=(
             "microgaming.co.uk",
@@ -165,8 +172,8 @@ def resolve_provider(query: str | None) -> list[ProviderProfile]:
         p
         for p in PROVIDER_REGISTRY
         if q == p.slug
+        or q.replace(" ", "") == p.slug.replace("_", "")
         or q == p.display_name.lower()
-        or q in p.aliases
-        or q in p.display_name.lower()
+        or q in {a.lower() for a in p.aliases}
     ]
     return matched

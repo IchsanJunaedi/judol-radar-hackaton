@@ -97,6 +97,9 @@ def extract_crawl_leads(
 
     leads: list[CrawlLead] = []
     seen_hosts: set[str] = set()
+    parent_risk = out.classification.risk_score
+    parent_operator = out.classification.suspected_operator
+    expand_leads = parent_operator or parent_risk >= min_risk_score
 
     def _add(raw_url: str, method: str) -> None:
         if len(leads) >= max_leads:
@@ -112,21 +115,22 @@ def extract_crawl_leads(
         seen_hosts.add(host)
         leads.append(CrawlLead(url=url, host=host, registrable_domain=reg, method=method))
 
-    # 1. Cross-domain redirect (HTTP, meta refresh, JS redirect) — selalu diikuti meski risk=0.
-    for hop in out.fetch.redirect_chain:
-        _add(hop.location, "crawl_redirect")
-    _add(out.fetch.final_url, "crawl_redirect")
-    if out.parsed.meta_refresh_url:
-        _add(out.parsed.meta_refresh_url, "crawl_redirect")
-    for js_url in out.parsed.js_redirect_urls:
-        _add(js_url, "crawl_redirect")
+    # 1. Cross-domain redirect — hanya dari parent yang sudah kuat (bukan redirector CT/random).
+    if expand_leads:
+        for hop in out.fetch.redirect_chain:
+            _add(hop.location, "crawl_redirect")
+        _add(out.fetch.final_url, "crawl_redirect")
+        if out.parsed.meta_refresh_url:
+            _add(out.parsed.meta_refresh_url, "crawl_redirect")
+        for js_url in out.parsed.js_redirect_urls:
+            _add(js_url, "crawl_redirect")
 
     # 2. Passive ad landing leads (sudah disaring dari analytics/CDN/ad network).
-    for ad_lead in out.ads.landing_leads:
-        _add(ad_lead, "crawl_ad_lead")
+    if expand_leads:
+        for ad_lead in out.ads.landing_leads:
+            _add(ad_lead, "crawl_ad_lead")
 
     # 3. Outbound links: prioritaskan CTA daftar/login/judol; link lain jika parent cukup berisiko.
-    parent_risk = out.classification.risk_score
     for link in out.parsed.links:
         if not link.is_external:
             continue
@@ -224,7 +228,13 @@ def enqueue_infra_leads(
     if _is_protected_public_domain(parent.host):
         return []
 
-    graph = InfraGraph()
+    # Graf dari DB (semua edge historis) ∪ edge halaman ini.
+    #
+    # Bug lama: hanya memakai `out.infra_edges` (edge satu halaman), sehingga kandidat baru
+    # tidak pernah ditautkan ke kandidat lain yang berbagi IP/ASN/NS/cert — justru relasi
+    # antar-kandidat inilah yang menemukan domain mirror. Edge halaman ini tetap di-union
+    # agar pemanggil yang belum mem-persist edge (unit test) tetap berperilaku sama.
+    graph = InfraGraph.from_db(db)
     graph.add_edges(out.infra_edges)
     ctrl = ExpansionController(
         max_depth=1,

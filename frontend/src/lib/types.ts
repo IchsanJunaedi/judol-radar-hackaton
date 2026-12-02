@@ -1,0 +1,252 @@
+export type UserRole = "admin" | "reviewer" | "submitter";
+
+export type CandidateStatus =
+  | "DISCOVERED"
+  | "ANALYZED"
+  | "EVIDENCE_READY"
+  | "REVIEWED"
+  | "SUBMITTED"
+  | "PENDING"
+  | "ACCEPTED"
+  | "REJECTED";
+
+export interface User {
+  id: number;
+  name: string;
+  role: UserRole;
+  is_active: boolean;
+  token_prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface UserWithToken extends User {
+  token: string;
+}
+
+export interface Candidate {
+  id: number;
+  host: string;
+  registrable_domain: string;
+  first_url?: string;
+  status: CandidateStatus;
+  risk_score: number | null;
+  version: number;
+  needs_investigation: boolean;
+  locked_by_user_id: number | null;
+  locked_until: string | null;
+  lock_active?: boolean;
+  decision_source: string | null;
+  rejection_reason: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface Observation {
+  id: number;
+  source: string;
+  method: string;
+  observed_at: string;
+  raw_ref: string | null;
+  fetch_status: string;
+  was_duplicate: boolean;
+}
+
+export interface CrawlRun {
+  id: number;
+  url: string;
+  final_url: string | null;
+  status_code: number | null;
+  fetch_status: string;
+  engine: string;
+  resolved_ip: string | null;
+  elapsed_ms: number | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface EvidenceRecord {
+  id: number;
+  crawl_run_id: number | null;
+  kind: string;
+  content_sha256: string | null;
+  payload_json: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface InfraRelation {
+  domain: string;
+  shared_nodes: [string, string][];
+  note: string;
+}
+
+export interface ReviewHistoryItem {
+  id: number;
+  reviewer_user_id: number;
+  reviewer_name: string;
+  decision: "approve" | "reject" | "investigate";
+  decision_source: string;
+  from_status: string;
+  to_status: string;
+  reason: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface CandidateDetail {
+  candidate: Candidate;
+  observations: Observation[];
+  crawl_runs: CrawlRun[];
+  evidence: EvidenceRecord[];
+  latest_bundle: {
+    extracted_text?: string;
+    reasons?: string[];
+    redirect_chain?: string[];
+    [key: string]: unknown;
+  } | null;
+  screenshot_url: string | null;
+  infra_relations: InfraRelation[];
+  infra_disclaimer: string;
+  reviews: ReviewHistoryItem[];
+}
+
+export interface SourceYieldEntry {
+  total: number;
+  unique_created: number;
+  duplicates: number;
+}
+
+export interface DashboardMetrics {
+  total_discovered: number;
+  unique_candidates: number;
+  by_status: Record<CandidateStatus, number>;
+  analyzed: number;
+  evidence_ready: number;
+  awaiting_review: number;
+  needs_investigation: number;
+  approved_internal: number;
+  rejected: number;
+  rejected_reviewer: number;
+  rejected_committee: number;
+  submitted: number;
+  pending: number;
+  accepted_committee: number;
+  internal_duplicate_rate: number;
+  rejection_rate: number | null;
+  false_positive_rate: number | null;
+  acceptance_rate: number | null;
+  official_results_available: boolean;
+  source_yield: Record<string, SourceYieldEntry>;
+}
+
+export interface JobStats {
+  queued: number;
+  running: number;
+  done: number;
+  failed: number;
+  [key: string]: number;
+}
+
+export interface DiscoverySourceQuota {
+  daily_limit: number | null;
+  used_today: number;
+  remaining: number | null;
+  [key: string]: unknown;
+}
+
+export interface DiscoverySourceInfo {
+  name: string;
+  method: string;
+  confidence: string;
+  requires_api_key: boolean;
+  configured: boolean;
+  description: string;
+  default_rate_per_minute: number;
+  default_daily_quota: number | null;
+  quota?: DiscoverySourceQuota;
+}
+
+export interface DiscoveryRunReport {
+  source: string;
+  method: string;
+  fetch_status: string;
+  discovered: number;
+  created: number;
+  duplicates: number;
+  invalid: number;
+  invalid_samples: { input: string; reason: string }[];
+  raw_ref: string | null;
+  error: string | null;
+  retry_after_seconds: number | null;
+  quota_remaining: number | null;
+}
+
+export interface IntakeBatchSummary {
+  total: number;
+  created: number;
+  duplicates: number;
+  invalid: number;
+  invalid_samples: { input: string; reason: string }[];
+}
+
+export interface IntakeOneResult {
+  created: boolean;
+  candidate: Candidate;
+}
+
+export interface SubmissionConfigInfo {
+  max_batch_size: number;
+  batch_interval_seconds: number;
+  limits_verified: boolean;
+  notice: string;
+  manual_export_only: boolean;
+}
+
+export interface SubmissionQueueResponse {
+  config: SubmissionConfigInfo;
+  count: number;
+  candidates: Candidate[];
+}
+
+export interface SubmissionBatch {
+  id: number;
+  created_by_user_id: number;
+  status: string;
+  export_format: "csv" | "txt";
+  item_count: number;
+  max_batch_size_used: number;
+  batch_interval_seconds_used: number;
+  config_unverified_notice: string | null;
+  notes: string | null;
+  exported_at: string | null;
+  submitted_at: string | null;
+  created_at: string | null;
+}
+
+export interface SubmissionItem {
+  id: number;
+  batch_id: number;
+  candidate_id: number;
+  host: string;
+  url: string;
+  item_status: string;
+  committee_ref: string | null;
+  committee_notes: string | null;
+  confirmed_by_user_id: number | null;
+  confirmed_at: string | null;
+}
+
+export interface SubmissionBatchDetail {
+  batch: SubmissionBatch;
+  items: SubmissionItem[];
+}
+
+export interface AuditLogEntry {
+  id: number;
+  ts: string;
+  actor_user_id: number | null;
+  action: string;
+  entity_type: string;
+  entity_id: number | null;
+  detail: Record<string, unknown> | null;
+}

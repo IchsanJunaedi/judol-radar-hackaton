@@ -15,6 +15,7 @@ from app.core.status import SUBMITTER_VISIBLE, CandidateStatus
 from app.db.models import (
     AuditLog,
     Candidate,
+    CrawlRun,
     Job,
     JobStatus,
     Review,
@@ -310,10 +311,56 @@ def discovery_live_status(
         )
         or 0
     )
+    running_crawl_jobs = list(
+        db.scalars(
+            select(Job)
+            .where(Job.kind == intake.ANALYZE_JOB, Job.status == JobStatus.RUNNING.value)
+            .order_by(Job.id.desc())
+            .limit(5)
+        )
+    )
+    active_cids = [
+        j.payload.get("candidate_id")
+        for j in running_crawl_jobs
+        if isinstance(j.payload, dict) and isinstance(j.payload.get("candidate_id"), int)
+    ]
+    cand_map = (
+        {c.id: c for c in db.scalars(select(Candidate).where(Candidate.id.in_(active_cids)))}
+        if active_cids
+        else {}
+    )
+    active_crawls = [
+        {
+            "job_id": j.id,
+            "candidate_id": cid,
+            "host": cand_map[cid].host if cid in cand_map else f"candidate#{cid}",
+            "url": cand_map[cid].first_url if cid in cand_map else "",
+            "worker": j.locked_by,
+        }
+        for j in running_crawl_jobs
+        for cid in [j.payload.get("candidate_id") if isinstance(j.payload, dict) else None]
+    ]
+    recent_crawl_rows = db.execute(
+        select(CrawlRun, Candidate)
+        .join(Candidate, Candidate.id == CrawlRun.candidate_id)
+        .order_by(CrawlRun.id.desc())
+        .limit(8)
+    ).all()
+    provider_names = [p.display_name for p in PROVIDER_REGISTRY]
+    last_q = next(
+        ((a.detail or {}).get("query") for a in recent_audits if (a.detail or {}).get("query")),
+        None,
+    )
+    if last_q in provider_names:
+        next_provider = provider_names[(provider_names.index(last_q) + 1) % len(provider_names)]
+    else:
+        next_provider = provider_names[0] if provider_names else None
+
     return {
         "auto_interval_seconds": st.discovery_auto_interval_seconds,
         "auto_sources": [s.strip() for s in st.discovery_auto_sources.split(",") if s.strip()],
-        "rotation_providers": [p.display_name for p in PROVIDER_REGISTRY],
+        "rotation_providers": provider_names,
+        "next_provider": next_provider,
         "active_discovery_jobs": [
             {
                 "id": j.id,
@@ -322,6 +369,23 @@ def discovery_live_status(
                 "created_at": j.created_at.isoformat(),
             }
             for j in active_jobs
+        ],
+        "active_crawls": active_crawls,
+        "recent_crawls": [
+            {
+                "id": cr.id,
+                "candidate_id": c.id,
+                "host": c.host,
+                "url": cr.final_url or cr.url,
+                "status_code": cr.status_code,
+                "fetch_status": cr.fetch_status,
+                "engine": cr.engine,
+                "elapsed_ms": cr.elapsed_ms,
+                "risk_score": c.risk_score,
+                "candidate_status": c.status,
+                "created_at": cr.created_at.isoformat(),
+            }
+            for cr, c in recent_crawl_rows
         ],
         "job_queue": jobs.stats(db),
         "evidence_ready_count": evidence_ready,

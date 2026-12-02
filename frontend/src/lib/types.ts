@@ -264,16 +264,39 @@ export interface DiscoveryLiveRun {
   error?: string | null;
 }
 
+export interface DiscoveryLiveCrawl {
+  id: number;
+  candidate_id: number;
+  host: string;
+  url: string;
+  status_code: number | null;
+  fetch_status: string;
+  engine: string;
+  elapsed_ms: number;
+  risk_score: number | null;
+  candidate_status: string;
+  created_at: string;
+}
+
 export interface DiscoveryLiveStatus {
   auto_interval_seconds: number;
   auto_sources: string[];
   rotation_providers: string[];
+  next_provider: string | null;
   active_discovery_jobs: Array<{
     id: number;
     status: string;
     payload: Record<string, unknown>;
     created_at: string;
   }>;
+  active_crawls: Array<{
+    job_id: number;
+    candidate_id: number | null;
+    host: string;
+    url: string;
+    worker: string | null;
+  }>;
+  recent_crawls: DiscoveryLiveCrawl[];
   job_queue: {
     queued: number;
     running: number;

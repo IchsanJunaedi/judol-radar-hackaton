@@ -475,6 +475,39 @@ def run_discovery_source(
     return report.__dict__
 
 
+@router.post("/discovery/enqueue", status_code=202)
+def enqueue_discovery_source(
+    body: DiscoveryRunIn,
+    db: Session = Depends(get_db),
+    registry: SourceRegistry = Depends(get_discovery_registry),
+    actor: User = Depends(intake_roles),
+) -> dict:
+    """Antrekan discovery ke background worker agar tidak kena proxy timeout di UI."""
+    try:
+        registry.get(body.source)
+    except KeyError as e:
+        raise HTTPException(404, f"unknown discovery source: {body.source}") from e
+    payload: dict[str, object] = {"sources": [body.source]}
+    if body.query:
+        payload["query"] = body.query
+    if body.limit:
+        payload["limit"] = body.limit
+    job = jobs.enqueue(
+        db,
+        DISCOVERY_JOB,
+        payload,
+        dedup_key=f"discovery:manual:{body.source}",
+        priority=5,
+    )
+    auth.audit(db, actor, "discovery.enqueue", "discovery_source", body.source, payload)
+    db.commit()
+    return {
+        "queued": job is not None,
+        "job_id": job.id if job else None,
+        "source": body.source,
+    }
+
+
 @router.post("/discovery/import-report")
 async def import_public_report(
     file: UploadFile = File(...),

@@ -306,3 +306,24 @@ export interface DiscoveryLiveStatus {
   evidence_ready_count: number;
   recent_runs: DiscoveryLiveRun[];
 }
+
+export interface TwitterResultItem {
+  observation_id: number;
+  candidate_id: number;
+  host: string;
+  first_url: string;
+  status: string;
+  risk_score: number | null;
+  username: string;
+  tweet_url: string | null;
+  was_duplicate: boolean;
+  observed_at: string;
+}
+
+export interface TwitterResultsResponse {
+  total_links: number;
+  unique_candidates: number;
+  total_accounts: number;
+  evidence_ready_count: number;
+  items: TwitterResultItem[];
+}

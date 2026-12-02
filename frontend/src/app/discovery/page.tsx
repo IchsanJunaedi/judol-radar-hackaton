@@ -117,7 +117,7 @@ export default function DiscoveryPage() {
 
   useEffect(() => {
     if (!token || !user || user.role === "submitter") return;
-    const id = setInterval(() => void loadLiveStatus(), 5000);
+    const id = setInterval(() => void loadLiveStatus(), 3000);
     return () => clearInterval(id);
   }, [token, user, loadLiveStatus]);
 
@@ -251,14 +251,22 @@ export default function DiscoveryPage() {
                 className="text-sm"
               />
               <span
-                className={`rounded-[3px] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                className={`inline-flex items-center gap-2 rounded-[3px] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase ${
                   liveStatus.auto_interval_seconds > 0
-                    ? "bg-[#152B28] text-[#4FFFDC]"
+                    ? "border border-[#4FFFDC]/40 bg-[#152B28] text-[#4FFFDC]"
                     : "bg-[#24282A] text-[#84948E]"
                 }`}
               >
+                {liveStatus.auto_interval_seconds > 0 && (
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#4FFFDC] opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-[#4FFFDC]" />
+                  </span>
+                )}
                 {liveStatus.auto_interval_seconds > 0
-                  ? `ROTASI AKTIF • ${liveStatus.auto_interval_seconds}s`
+                  ? liveStatus.active_crawls.length > 0 || liveStatus.active_discovery_jobs.length > 0
+                    ? "LIVE • SEDANG SCRAPE"
+                    : `LIVE • ROTASI ${liveStatus.auto_interval_seconds}s`
                   : "ROTASI MANUAL"}
               </span>
             </div>
@@ -282,7 +290,7 @@ export default function DiscoveryPage() {
                         "provider_discovery"
                     )} (${liveStatus.active_discovery_jobs[0].status})`
                   : liveStatus.recent_runs[0]
-                    ? `Standby • terakhir: ${liveStatus.recent_runs[0].query || liveStatus.recent_runs[0].source}`
+                    ? `Standby • Berikutnya: ${liveStatus.next_provider || "-"}`
                     : "Menunggu jadwal"}
               </div>
             </div>
@@ -347,6 +355,79 @@ export default function DiscoveryPage() {
               </table>
             </div>
           )}
+
+          {/* Aktivitas Scrape Live */}
+          <div className="mt-5 border-t border-[#3B4A45]/70 pt-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                </span>
+                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-[#E1E3E4]">
+                  Aktivitas Scrape Live
+                </span>
+              </div>
+              <span className="font-mono text-[10px] text-[#84948E]">
+                {liveStatus.active_crawls.length > 0
+                  ? `${liveStatus.active_crawls.length} domain sedang di-crawl sekarang`
+                  : "Auto-refresh setiap 3 detik"}
+              </span>
+            </div>
+
+            {liveStatus.active_crawls.length > 0 && (
+              <div className="mb-3 space-y-1.5">
+                {liveStatus.active_crawls.map((c) => (
+                  <div
+                    key={c.job_id}
+                    className="flex items-center justify-between rounded-[4px] border border-[#4FFFDC]/40 bg-[#152B28]/60 px-3 py-2 font-mono text-xs"
+                  >
+                    <span className="flex items-center gap-2 text-[#4FFFDC]">
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      Sedang scrape: <strong>{c.host}</strong>
+                    </span>
+                    <span className="text-[10px] text-[#84948E]">{c.worker ?? "worker"}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {liveStatus.recent_crawls.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left font-mono text-[11px]">
+                  <thead className="border-b border-[#3B4A45] text-[10px] uppercase text-[#84948E]">
+                    <tr>
+                      <th className="py-1.5 pr-3">Domain Hasil Scrape</th>
+                      <th className="py-1.5 pr-3">Status Crawl</th>
+                      <th className="py-1.5 pr-3 text-right">Risk</th>
+                      <th className="py-1.5 pr-3">Masuk Ke</th>
+                      <th className="py-1.5 text-right">Durasi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#3B4A45]/40 text-[#E1E3E4]">
+                    {liveStatus.recent_crawls.map((cr) => (
+                      <tr key={cr.id}>
+                        <td className="py-1.5 pr-3 font-medium text-[#E1E3E4]">{cr.host}</td>
+                        <td className="py-1.5 pr-3">
+                          <span className="text-[#84948E]">
+                            {cr.fetch_status}
+                            {cr.status_code ? ` (${cr.status_code})` : ""}
+                          </span>
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-semibold text-[#4FFFDC]">
+                          {cr.risk_score ?? 0}
+                        </td>
+                        <td className="py-1.5 pr-3">
+                          <StatusBadge status={cr.candidate_status} />
+                        </td>
+                        <td className="py-1.5 text-right text-[#84948E]">{cr.elapsed_ms}ms</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </Card>
       )}
 

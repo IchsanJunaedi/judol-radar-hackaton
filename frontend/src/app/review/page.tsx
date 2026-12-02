@@ -357,6 +357,8 @@ function ReviewWorkbench() {
   const textSnippet = detail?.latest_bundle?.extracted_text || "";
   const infraEv = detail?.evidence.find((e) => e.kind === "infra_intel");
   const adEv = detail?.evidence.find((e) => e.kind === "ad_analysis");
+  const latestNoteReview = detail?.reviews.find((r) => Boolean((r.reason || r.notes)?.trim()));
+  const latestNoteText = (latestNoteReview?.reason || latestNoteReview?.notes || "").trim();
 
   const isLockedByOther =
     Boolean(detail?.candidate.lock_active) && detail?.candidate.locked_by_user_id !== user.id;
@@ -729,6 +731,19 @@ function ReviewWorkbench() {
                       Simpan Status
                     </button>
                   </div>
+
+                  {latestNoteReview && latestNoteText ? (
+                    <div className="rounded-[4px] border border-[#3B4A45] bg-[#111415] px-3 py-2 text-xs">
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-[#4FFFDC]">
+                        <span>Catatan Terakhir</span>
+                        <span className="text-[#84948E]">
+                          {latestNoteReview.reviewer_name} &middot;{" "}
+                          {formatDateTime(latestNoteReview.created_at)}
+                        </span>
+                      </div>
+                      <p className="whitespace-pre-wrap text-[#E1E3E4]">{latestNoteText}</p>
+                    </div>
+                  ) : null}
 
                   <ErrorAlert message={actionError} />
                   <SuccessAlert message={actionSuccess} />

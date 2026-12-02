@@ -8,12 +8,24 @@ from sqlalchemy.orm import Session
 
 from app.auth import service as auth
 from app.auth.deps import current_user, require_roles
+from app.core.config import get_settings
 from app.core.monitoring import get_runtime_monitor
 from app.core.normalize import InvalidTarget
-from app.core.status import SUBMITTER_VISIBLE
-from app.db.models import Candidate, Review, Role, SubmissionBatch, SubmissionItem, User
+from app.core.status import SUBMITTER_VISIBLE, CandidateStatus
+from app.db.models import (
+    AuditLog,
+    Candidate,
+    Job,
+    JobStatus,
+    Review,
+    Role,
+    SubmissionBatch,
+    SubmissionItem,
+    User,
+)
 from app.db.session import get_db
 from app.discovery import (
+    DISCOVERY_JOB,
     DiscoveryRunner,
     ReportParseError,
     SourceRegistry,
@@ -23,6 +35,7 @@ from app.discovery import (
     parse_public_report,
 )
 from app.intake import service as intake
+from app.providers.registry import PROVIDER_REGISTRY
 from app.queue import jobs
 from app.review import service as review_svc
 from app.submission import service as sub_svc
@@ -262,6 +275,66 @@ def list_discovery_sources(
     _: User = Depends(intake_roles),
 ) -> list[dict]:
     return registry.all_statuses()
+
+
+@router.get("/discovery/live-status")
+def discovery_live_status(
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> dict:
+    st = get_settings()
+    active_jobs = list(
+        db.scalars(
+            select(Job)
+            .where(
+                Job.kind == DISCOVERY_JOB,
+                Job.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value]),
+            )
+            .order_by(Job.id.desc())
+            .limit(5)
+        )
+    )
+    recent_audits = list(
+        db.scalars(
+            select(AuditLog)
+            .where(AuditLog.action == "discovery.run")
+            .order_by(AuditLog.id.desc())
+            .limit(12)
+        )
+    )
+    evidence_ready = (
+        db.scalar(
+            select(func.count())
+            .select_from(Candidate)
+            .where(Candidate.status == CandidateStatus.EVIDENCE_READY.value)
+        )
+        or 0
+    )
+    return {
+        "auto_interval_seconds": st.discovery_auto_interval_seconds,
+        "auto_sources": [s.strip() for s in st.discovery_auto_sources.split(",") if s.strip()],
+        "rotation_providers": [p.display_name for p in PROVIDER_REGISTRY],
+        "active_discovery_jobs": [
+            {
+                "id": j.id,
+                "status": j.status,
+                "payload": j.payload,
+                "created_at": j.created_at.isoformat(),
+            }
+            for j in active_jobs
+        ],
+        "job_queue": jobs.stats(db),
+        "evidence_ready_count": evidence_ready,
+        "recent_runs": [
+            {
+                "id": a.id,
+                "ts": a.ts.isoformat(),
+                "source": a.entity_id,
+                **(a.detail or {}),
+            }
+            for a in recent_audits
+        ],
+    }
 
 
 @router.post("/discovery/run")

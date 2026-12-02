@@ -15,6 +15,7 @@ from app.discovery import DISCOVERY_JOB, DiscoveryRunner, get_default_registry
 from app.evidence import EvidenceRecorder
 from app.infra.graph import persist_edges
 from app.intake.service import ANALYZE_JOB
+from app.providers.registry import PROVIDER_REGISTRY
 from app.queue import jobs as queue_jobs
 from app.workers import (
     PermanentJobError,
@@ -59,14 +60,20 @@ def _start_discovery_scheduler(factory, stop: threading.Event) -> threading.Thre
     if st.discovery_auto_interval_seconds <= 0:
         return None
     sources = [s.strip() for s in st.discovery_auto_sources.split(",") if s.strip()]
+    providers = [p.display_name for p in PROVIDER_REGISTRY]
 
     def _loop() -> None:
+        idx = 0
         while not stop.wait(st.discovery_auto_interval_seconds):
+            payload: dict[str, object] = {"sources": sources or None, "limit": 15}
+            if providers and (not sources or "provider_discovery" in sources):
+                payload["query"] = providers[idx % len(providers)]
+                idx += 1
             with factory() as db:
                 queue_jobs.enqueue(
                     db,
                     DISCOVERY_JOB,
-                    {"sources": sources or None},
+                    payload,
                     dedup_key="discovery:auto",
                 )
                 db.commit()
@@ -74,6 +81,7 @@ def _start_discovery_scheduler(factory, stop: threading.Event) -> threading.Thre
     t = threading.Thread(target=_loop, name="discovery-scheduler", daemon=True)
     t.start()
     return t
+
 
 def _run_worker_cmd(concurrency: int) -> int:
     factory = get_session_factory()

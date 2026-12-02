@@ -3,6 +3,7 @@ import type {
   Candidate,
   CandidateDetail,
   DashboardMetrics,
+  DiscoveryLiveStatus,
   DiscoveryRunReport,
   DiscoverySourceInfo,
   IntakeBatchSummary,
@@ -120,6 +121,9 @@ export const requeueFailedJobs = (token: string, limit = 50) =>
 // ---------- Discovery & Intake ----------
 export const fetchDiscoverySources = (token: string) =>
   apiRequest<DiscoverySourceInfo[]>("/api/discovery/sources", token);
+
+export const fetchDiscoveryLiveStatus = (token: string) =>
+  apiRequest<DiscoveryLiveStatus>("/api/discovery/live-status", token);
 
 export const runDiscovery = (
   token: string,

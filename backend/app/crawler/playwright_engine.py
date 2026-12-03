@@ -90,6 +90,36 @@ def evaluate_route_request(
     return True, None
 
 
+_POPUP_CLOSE_SELECTORS: tuple[str, ...] = (
+    'button[aria-label*="close" i]',
+    'button[aria-label*="tutup" i]',
+    'button:has-text("×")',
+    'button:has-text("Tutup")',
+    'button:has-text("Close")',
+    '[class*="modal"] [class*="close" i]',
+    '[class*="popup"] [class*="close" i]',
+)
+
+
+def _dismiss_popup_overlays(page: Any) -> None:
+    """Tutup popup/modal iklan umum secara best-effort sebelum screenshot."""
+    try:
+        page.keyboard.press("Escape")
+    except Exception:
+        pass
+    clicked = 0
+    for sel in _POPUP_CLOSE_SELECTORS:
+        if clicked >= 2:
+            break
+        try:
+            loc = page.locator(sel).first
+            if loc.is_visible(timeout=200):
+                loc.click(timeout=300)
+                clicked += 1
+        except Exception:
+            continue
+
+
 class PlaywrightEngine:
     """Mesin render Chromium dengan isolasi context, SSRF route guard, dan concurrency cap."""
 
@@ -229,6 +259,7 @@ class PlaywrightEngine:
 
                     screenshot_path: str | None = None
                     if take_screenshot:
+                        _dismiss_popup_overlays(page)
                         shot_file = self._build_screenshot_path(target.host)
                         page.screenshot(path=str(shot_file), full_page=full_page_screenshot)
                         screenshot_path = str(shot_file)

@@ -464,3 +464,57 @@ def enqueue_mirror_variants(
     if commit:
         db.commit()
     return created_hosts
+
+
+_AUTO_APPROVE_DOMAIN_HINT_RE = re.compile(
+    r"(slot|togel|toto|gacor|maxwin|hok[iy]|cuan|jud[io]|rtp|bet|casino|poker|jack|wd|jp|168|138|303|88|77|99|4d)",
+    re.IGNORECASE,
+)
+
+
+def maybe_auto_approve_candidate(
+    db: Session,
+    candidate: Candidate,
+    out: AnalysisPipelineOutput,
+    *,
+    settings: Settings | None = None,
+    commit: bool = False,
+) -> bool:
+    """Promosikan kandidat ke REVIEWED otomatis bila memenuhi ambang ketat operator judol."""
+    from app.core.status import CandidateStatus
+    from app.crawler.http_crawler import CrawlFetchStatus
+
+    st = settings or get_settings()
+    if st.auto_approve_min_risk_score <= 0:
+        return False
+    if candidate.status in (
+        CandidateStatus.ACCEPTED.value,
+        CandidateStatus.REJECTED.value,
+        CandidateStatus.REVIEWED.value,
+    ):
+        return False
+    if out.fetch.fetch_status != CrawlFetchStatus.OK:
+        return False
+    if out.fetch.status_code is None or not (200 <= out.fetch.status_code < 400):
+        return False
+    if out.classification.risk_score < st.auto_approve_min_risk_score:
+        return False
+    if not out.classification.suspected_operator:
+        return False
+    if _is_protected_public_domain(candidate.host):
+        return False
+
+    has_op_form = any(
+        h.code == "structure_operator_form" for h in out.classification.positive_signals
+    )
+    has_domain_hint = bool(_AUTO_APPROVE_DOMAIN_HINT_RE.search(candidate.host or ""))
+    if not (has_op_form or has_domain_hint):
+        return False
+
+    candidate.status = CandidateStatus.REVIEWED.value
+    candidate.decision_source = "auto_engine"
+    candidate.needs_investigation = False
+    candidate.version += 1
+    if commit:
+        db.commit()
+    return True

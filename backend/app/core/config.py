@@ -80,6 +80,7 @@ class Settings(BaseSettings):
 
     # Human verification review lock
     review_lock_seconds: int = 300
+    auto_approve_min_risk_score: float = 0.0
 
     # Optimization, auth guard & worker concurrency (Phase 8)
     auth_max_failed_attempts: int = 10

@@ -14,6 +14,7 @@ class FalsePositiveKind(StrEnum):
     FORUM_DISCUSSION = "forum_discussion"
     REVIEW_ANALYSIS = "review_analysis"
     AD_PUBLISHER = "ad_publisher"
+    PARKED_OR_ERROR = "parked_or_error"
     # Bukan false positive skor: sinyal bahwa situs institusi tampak disusupi konten judol
     # oleh pihak ketiga (SEO-hijack/defacement), sehingga kemungkinan besar domain KORBAN,
     # bukan operator. Dipisahkan agar tidak disalahartikan sebagai "bukan kandidat judol".
@@ -244,6 +245,19 @@ def detect_institutional_victim(parsed: ParsedPage) -> FalsePositiveSignal | Non
     return None
 
 
+_PARKED_ERROR_PHRASES = (
+    "coming soon",
+    "domain for sale",
+    "buy this domain",
+    "this domain is parked",
+    "sedo domain parking",
+    "404 not found",
+    "page not found",
+    "account suspended",
+    "under construction",
+)
+
+
 def detect_false_positives(
     parsed: ParsedPage,
     ad_report: AdAnalysisReport | None = None,
@@ -342,6 +356,18 @@ def detect_false_positives(
                     "Halaman menayangkan iklan/banner eksternal tanpa form operator; "
                     "penayang iklan berbeda dari operator dan landing page perlu diuji terpisah"
                 ),
+            )
+        )
+
+    # 7. Halaman parked / coming soon / 404 / suspended tanpa form operator
+    parked_hits = _matched_phrases(_PARKED_ERROR_PHRASES, text_lower)
+    if parked_hits and not _has_operator_form(parsed):
+        signals.append(
+            FalsePositiveSignal(
+                kind=FalsePositiveKind.PARKED_OR_ERROR,
+                penalty=55.0,
+                evidence=f"frasa parked/error: {', '.join(parked_hits[:3])}",
+                description="Halaman tampak seperti domain parked, coming soon, atau error 404/suspended",
             )
         )
 

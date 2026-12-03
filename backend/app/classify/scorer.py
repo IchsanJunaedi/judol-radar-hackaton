@@ -5,6 +5,7 @@ Aturan domain wajib:
 - Jangan pernah gunakan istilah 'valid' atau 'terbukti judol'; gunakan 'kandidat'/'diduga'.
 """
 
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -31,7 +32,20 @@ _CATEGORY_CAPS: dict[str, float] = {
     "domain_url": 12.0,
     "page_structure": 28.0,
     "provider_fingerprint": 25.0,
+    "waf_block": 28.0,
 }
+
+_CF_CHALLENGE_PHRASES = (
+    "just a moment",
+    "attention required! | cloudflare",
+    "cf-browser-verification",
+    "checking your browser before accessing",
+    "enable javascript and cookies to continue",
+)
+_DOMAIN_JUDOL_HINT_RE = re.compile(
+    r"(slot|togel|toto|gacor|maxwin|hok[iy]|cuan|jud[io]|rtp|168|138|303)",
+    re.IGNORECASE,
+)
 
 
 class PriorityBand(StrEnum):
@@ -69,6 +83,18 @@ def classify_page(
 ) -> ClassificationResult:
     """Hitung risk score (0..100) + alasan terstruktur untuk prioritas review manusia."""
     pos_hits = evaluate_positive_signals(parsed, redirects)
+    title_text = f"{parsed.title or ''} {(parsed.visible_text or '')[:1200]}".lower()
+    cf_match = next((p for p in _CF_CHALLENGE_PHRASES if p in title_text), None)
+    if cf_match and parsed.base_host and _DOMAIN_JUDOL_HINT_RE.search(parsed.base_host):
+        pos_hits.append(
+            SignalHit(
+                category="waf_block",
+                code="cloudflare_challenge_judol_domain",
+                weight=28.0,
+                description="Terhalang Cloudflare/WAF pada domain berindikator judol",
+                evidence=f"{cf_match} ({parsed.base_host})",
+            )
+        )
     if provider_report is not None and provider_report.matches:
         for pm in provider_report.matches:
             if pm.technical_hits:

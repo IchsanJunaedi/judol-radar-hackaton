@@ -457,3 +457,65 @@ def test_business_subpath_seo_hijack_marked_as_victim():
     cls = classify_page(parsed)
     assert cls.possible_hijack_victim is True
     assert cls.suspected_operator is False
+
+
+def test_onclick_and_data_href_links_extracted():
+    html = """
+    <html><body>
+      <button onclick="window.open('https://mirror-slot88.example.com/daftar')">Daftar</button>
+      <div data-href="https://alt-togel.example.net/login">Login</div>
+    </body></html>
+    """
+    parsed = parse_html(html, "https://landing.example.org/")
+    urls = {lk.url for lk in parsed.links}
+    assert "https://mirror-slot88.example.com/daftar" in urls
+    assert "https://alt-togel.example.net/login" in urls
+
+
+def test_parked_or_coming_soon_reduces_fake_high_score():
+    html = """
+    <html><head><title>Coming Soon</title></head><body>
+      <h1>Coming Soon</h1>
+      <p>Slot gacor maxwin deposit qris 4d</p>
+    </body></html>
+    """
+    cls = classify_page(parse_html(html, "https://dragon222slot10.com/"))
+    assert FalsePositiveKind.PARKED_OR_ERROR.value in cls.false_positive_kinds
+    assert cls.risk_score < 50.0
+
+
+def test_cloudflare_challenge_on_gambling_domain_not_zero():
+    html = "<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing.</body></html>"
+    cls = classify_page(parse_html(html, "https://jptotolink10.com/"))
+    assert cls.risk_score >= 28.0
+    assert any("Cloudflare/WAF" in r for r in cls.reasons)
+
+
+def test_maybe_auto_approve_candidate_strict_rules():
+    from types import SimpleNamespace
+    from app.core.config import Settings
+    from app.crawler.http_crawler import CrawlFetchStatus
+    from app.workers.leads import maybe_auto_approve_candidate
+
+    class _DummyDB:
+        def commit(self) -> None:
+            pass
+
+    st = Settings(auto_approve_min_risk_score=70.0)
+    db = _DummyDB()
+
+    # 1. Pure judol operator >= 70 + HTTP 200 -> auto-approved to REVIEWED
+    cls_ok = classify_page(parse_html(OPERATOR_ID_HTML, "https://slotgacor88.example.xyz/"))
+    cand_ok = SimpleNamespace(host="slotgacor88.example.xyz", status="EVIDENCE_READY", decision_source=None, needs_investigation=False, version=1)
+    out_ok = SimpleNamespace(fetch=SimpleNamespace(fetch_status=CrawlFetchStatus.OK, status_code=200), classification=cls_ok)
+    assert maybe_auto_approve_candidate(db, cand_ok, out_ok, settings=st) is True
+    assert cand_ok.status == "REVIEWED"
+    assert cand_ok.decision_source == "auto_engine"
+
+    # 2. Hijacked business domain -> NOT auto-approved (stays EVIDENCE_READY)
+    hijack_html = "<html><head><title>Situs Mahjong Slot Gacor</title></head><body><p>Link slot gacor maxwin daftar rtp live pragmatic play deposit qris.</p></body></html>"
+    cls_hijack = classify_page(parse_html(hijack_html, "https://parisnails.example.com/pricing"))
+    cand_hijack = SimpleNamespace(host="parisnails.example.com", status="EVIDENCE_READY", decision_source=None, needs_investigation=False, version=1)
+    out_hijack = SimpleNamespace(fetch=SimpleNamespace(fetch_status=CrawlFetchStatus.OK, status_code=200), classification=cls_hijack)
+    assert maybe_auto_approve_candidate(db, cand_hijack, out_hijack, settings=st) is False
+    assert cand_hijack.status == "EVIDENCE_READY"

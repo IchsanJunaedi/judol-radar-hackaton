@@ -6,6 +6,7 @@ from app.workers.leads import (
     enqueue_infra_leads,
     enqueue_mirror_variants,
     extract_crawl_leads,
+    maybe_auto_approve_candidate,
 )
 from app.workers.runner import (
     AnalysisPipelineOutput,
@@ -35,5 +36,6 @@ __all__ = [
     "enqueue_infra_leads",
     "enqueue_mirror_variants",
     "extract_crawl_leads",
+    "maybe_auto_approve_candidate",
     "run_analysis_pipeline",
 ]

@@ -24,6 +24,7 @@ from app.workers import (
     enqueue_crawl_leads,
     enqueue_infra_leads,
     enqueue_mirror_variants,
+    maybe_auto_approve_candidate,
     run_analysis_pipeline,
 )
 
@@ -146,8 +147,9 @@ def _run_worker_cmd(concurrency: int) -> int:
                 resolved_ip=out.fetch.resolved_ip,
                 elapsed_ms=out.fetch.elapsed_ms,
                 error=out.fetch.error,
-                commit=True,
+                commit=False,
             )
+            maybe_auto_approve_candidate(db, cand, out, settings=st, commit=True)
 
     pool.register(ANALYZE_JOB, handle_analyze)
     pool.register(DISCOVERY_JOB, handle_discovery)

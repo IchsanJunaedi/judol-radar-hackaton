@@ -19,6 +19,10 @@ _AD_HINT_RE = re.compile(
     re.IGNORECASE,
 )
 _WHITESPACE_RE = re.compile(r"\s+")
+_ONCLICK_URL_RE = re.compile(
+    r"""(?:window\.open|location\.href\s*=|window\.location(?:\.href)?\s*=)\s*\(?\s*['"]([^'"]+)['"]""",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -324,6 +328,43 @@ def parse_html(html: str, base_url: str, *, max_text_chars: int = 20_000) -> Par
                 image_height=img_h,
             )
         )
+
+    # Ekstrak link dari tombol/elemen klik (onclick, data-href, data-url)
+    seen_link_urls = {lk.url for lk in links}
+    for elem in soup.find_all(["button", "a", "div", "span"]):
+        if not isinstance(elem, Tag):
+            continue
+        raw_targets: list[str] = []
+        for attr in ("data-href", "data-url"):
+            val = elem.get(attr)
+            if val:
+                raw_targets.append(str(val))
+        onclick = str(elem.get("onclick") or "")
+        if onclick:
+            for m in _ONCLICK_URL_RE.finditer(onclick):
+                raw_targets.append(m.group(1))
+        for raw_t in raw_targets:
+            resolved = _resolve_http_url(effective_base, raw_t)
+            if not resolved or resolved in seen_link_urls:
+                continue
+            seen_link_urls.add(resolved)
+            h, reg = _safe_host_and_reg(resolved)
+            link_text = _WHITESPACE_RE.sub(" ", elem.get_text(" ", strip=True))[:300]
+            if not link_text:
+                link_text = _WHITESPACE_RE.sub(
+                    " ", str(elem.get("aria-label") or elem.get("title") or "")
+                ).strip()[:300]
+            links.append(
+                ExtractedLink(
+                    url=resolved,
+                    text=link_text,
+                    rel=(),
+                    is_external=bool(reg and base_reg and reg != base_reg),
+                    host=h,
+                    registrable_domain=reg,
+                    in_ad_container=_has_ad_ancestor(elem),
+                )
+            )
 
     # Ekstrak form
     forms: list[ExtractedForm] = []

@@ -18,10 +18,11 @@ jobs:
           SSHPASS: ${{ secrets.VPS_PASSWORD }}
         run: |
           sudo apt-get update && sudo apt-get install -y sshpass rsync
-          sshpass -e rsync -az --delete \
+          sshpass -e rsync -az --delete --no-owner --no-group \
             --exclude '.git' \
             --exclude '.env' \
             --exclude 'data/' \
+            --exclude 'searxng/' \
             --exclude 'node_modules/' \
             --exclude '.next/' \
             --exclude 'judol_backup.sql' \

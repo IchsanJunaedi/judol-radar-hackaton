@@ -246,6 +246,7 @@ def test_discovery_api_routes_unit_with_mocked_deps(monkeypatch):
             "provider_discovery",
             "twitter_x",
             "brave_search",
+            "context_dev",
             "google_cse",
         }
 

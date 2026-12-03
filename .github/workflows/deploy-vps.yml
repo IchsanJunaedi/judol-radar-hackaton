@@ -9,7 +9,6 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    if: ${{ secrets.VPS_HOST != '' && secrets.VPS_USER != '' && secrets.VPS_PASSWORD != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,10 +18,11 @@ jobs:
           SSHPASS: ${{ secrets.VPS_PASSWORD }}
         run: |
           sudo apt-get update && sudo apt-get install -y sshpass rsync
-          sshpass -e rsync -az --delete \
+          sshpass -e rsync -az --delete --no-owner --no-group \
             --exclude '.git' \
             --exclude '.env' \
             --exclude 'data/' \
+            --exclude 'searxng/' \
             --exclude 'node_modules/' \
             --exclude '.next/' \
             --exclude 'judol_backup.sql' \

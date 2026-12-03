@@ -4,6 +4,7 @@ from app.workers.leads import (
     CrawlLead,
     enqueue_crawl_leads,
     enqueue_infra_leads,
+    enqueue_mirror_variants,
     extract_crawl_leads,
 )
 from app.workers.runner import (
@@ -32,6 +33,7 @@ __all__ = [
     "browser_render_to_fetch_result",
     "enqueue_crawl_leads",
     "enqueue_infra_leads",
+    "enqueue_mirror_variants",
     "extract_crawl_leads",
     "run_analysis_pipeline",
 ]

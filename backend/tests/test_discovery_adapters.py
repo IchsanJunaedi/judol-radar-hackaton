@@ -247,6 +247,7 @@ def test_build_default_registry_registers_all_adapters():
         otx_api_key="",
         abuse_ch_auth_key="",
         brave_search_api_key="",
+        context_dev_api_key="",
         google_cse_api_key="",
         google_cse_cx="",
     )
@@ -259,6 +260,7 @@ def test_build_default_registry_registers_all_adapters():
         "provider_discovery",
         "twitter_x",
         "brave_search",
+        "context_dev",
         "google_cse",
     }
     # Tanpa API key, hanya crt.sh yang siap jalan

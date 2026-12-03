@@ -1,5 +1,8 @@
 """Adapter Search API resmi (opsional — hanya API sah berkuota, tanpa scraping SERP)."""
 
+import re
+from urllib.parse import urlparse
+
 import httpx
 
 from app.core.config import Settings, get_settings
@@ -20,6 +23,31 @@ from app.discovery.sources.http_helpers import (
 
 BRAVE_WEB_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
 GOOGLE_CSE_URL = "https://www.googleapis.com/customsearch/v1"
+CONTEXT_DEV_SEARCH_URL = "https://api.context.dev/v1/web/search"
+
+_X_HOSTS = {"x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"}
+_URL_OR_DOMAIN_RE = re.compile(
+    r"(?:https?://)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]{1,63})+\.[a-z]{2,24}|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|net|org|fun|site|online|vip|xyz|cc|io|co|id|me|win|top|club|live|link|store|icu|app|biz|pro|info|bet|casino|games|slots|gg|pw|tk|ml|ga|cf|gq|click|space|world|today|tech|uno|wtf|lol|ink|asia|lat|bond|sbs|cfd|cam|mom|rest|shop|buzz|pics|monster|quest|beauty|hair|makeup|skin|cyou|work|fit|life|one|plus|zone|team|group|center|email|news|media|tv|fm|to|vc|ws|su|ru|de|uk|jp|kr|sg|my|th|vn|ph|in|br|mx|es|fr|it|nl|pl|se|no|fi|dk|ch|at|be|cz|hu|ro|bg|hr|si|sk|lt|lv|ee|ie|pt|gr|tr|il|ae|sa|za|ng|ke|gh|eg|ma|dz|tn|au|nz|ca|us))(?:/[^\s<>\"')\]\u2026]*)?",
+    re.IGNORECASE,
+)
+
+
+def _extract_context_targets(url: str, title: str, description: str) -> list[str]:
+    """Ambil target URL langsung atau ekstrak domain eksternal jika hasil berasal dari X/Twitter."""
+    host = (urlparse(url).hostname or "").lower()
+    if host and host not in _X_HOSTS:
+        return [url]
+    targets: list[str] = []
+    for text in (title, description):
+        if not text:
+            continue
+        for match in _URL_OR_DOMAIN_RE.finditer(text):
+            candidate = match.group(0).rstrip(".,;:!?…")
+            chost = (urlparse(candidate if "://" in candidate else f"https://{candidate}").hostname or "").lower()
+            if not chost or chost in _X_HOSTS or chost == "t.co":
+                continue
+            targets.append(candidate if "://" in candidate else f"https://{candidate}")
+    return targets
 
 
 class BraveSearchSource(DiscoverySource):
@@ -416,4 +444,129 @@ class SearxngSource(DiscoverySource):
             records=records,
             fetched_at=now,
             raw_ref=raw_ref,
+        )
+
+
+class ContextDevSearchSource(DiscoverySource):
+    name = "context_dev"
+    method = "search_api"
+    confidence = ConfidenceLevel.LEAD
+    requires_api_key = True
+    description = "Context.dev Web Search API (default diarahkan ke pencarian X site:x.com)"
+    default_rate_per_minute = 20.0
+    default_daily_quota = 100
+
+    def __init__(
+        self,
+        *,
+        settings: Settings | None = None,
+        client: httpx.Client | None = None,
+    ) -> None:
+        self._settings = settings or get_settings()
+        self._client = client
+
+    def is_configured(self) -> bool:
+        return bool(self._settings.context_dev_api_key.get_secret_value().strip())
+
+    def discover(self, query: str | None = None, *, limit: int = 20) -> DiscoveryResult:
+        if not self.is_configured():
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.NOT_CONFIGURED,
+                error="CONTEXT_DEV_API_KEY is not configured",
+            )
+
+        q = (query or "").strip() or 'site:x.com "link gacor" OR "link cuan" OR "slot gacor"'
+        count = max(1, min(limit, self._settings.discovery_max_limit, 100))
+        raw_ref = f"context_dev:q={q}"
+        headers = {
+            "Authorization": f"Bearer {self._settings.context_dev_api_key.get_secret_value().strip()}",
+            "Content-Type": "application/json",
+            "User-Agent": "judol-radar/1.0",
+        }
+
+        close_after = self._client is None
+        client = self._client or make_http_client(self._settings)
+        try:
+            resp = client.post(CONTEXT_DEV_SEARCH_URL, json={"query": q}, headers=headers)
+        except httpx.HTTPError as e:
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.ERROR,
+                raw_ref=raw_ref,
+                error=f"Context.dev request failed: {type(e).__name__}: {e}",
+            )
+        finally:
+            if close_after:
+                client.close()
+
+        if resp.status_code != 200:
+            return error_result_from_response(
+                source=self.name, method=self.method, response=resp, raw_ref=raw_ref
+            )
+
+        data, err = safe_json(resp)
+        if err or not isinstance(data, dict):
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.PARSE_ERROR,
+                raw_ref=raw_ref,
+                error=err or "Context.dev response is not a JSON object",
+            )
+
+        results = data.get("results") or []
+        if not isinstance(results, list):
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.PARSE_ERROR,
+                raw_ref=raw_ref,
+                error="Context.dev response missing results list",
+            )
+
+        now = utcnow()
+        seen: set[str] = set()
+        records: list[DiscoveryRecord] = []
+        for idx, item in enumerate(results, start=1):
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip()
+            title = str(item.get("title") or "").strip()
+            desc = str(item.get("description") or "").strip()
+            if not url:
+                continue
+            for target in _extract_context_targets(url, title, desc):
+                if target.lower() in seen:
+                    continue
+                seen.add(target.lower())
+                records.append(
+                    DiscoveryRecord(
+                        raw_target=target,
+                        source=self.name,
+                        method=self.method,
+                        observed_at=now,
+                        raw_ref=url if target != url else f"{raw_ref}#rank={idx}",
+                        fetch_status=FetchStatus.OK.value,
+                        confidence=self.confidence.value,
+                        metadata={"rank": idx, "title": title, "result_url": url},
+                    )
+                )
+                if len(records) >= count:
+                    break
+            if len(records) >= count:
+                break
+
+        credits_rem = (data.get("key_metadata") or {}).get("credits_remaining")
+        quota_remaining = credits_rem if isinstance(credits_rem, int) else None
+        return DiscoveryResult(
+            source=self.name,
+            method=self.method,
+            fetch_status=FetchStatus.OK if records else FetchStatus.EMPTY,
+            records=records,
+            fetched_at=now,
+            raw_ref=raw_ref,
+            quota_remaining=quota_remaining,
         )

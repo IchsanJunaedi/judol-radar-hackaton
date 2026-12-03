@@ -15,6 +15,7 @@ from app.discovery.noise_filter import classify_discovery_noise
 from app.discovery.registry import SourceRegistry
 from app.discovery.sources import (
     BraveSearchSource,
+    ContextDevSearchSource,
     CrtShSource,
     GoogleCseSource,
     OtxSource,
@@ -41,6 +42,7 @@ def build_default_registry(
     reg.register(ProviderDiscoverySource(settings=st, client=client))
     reg.register(TwitterApiIoSource(settings=st, client=client))
     reg.register(BraveSearchSource(settings=st, client=client))
+    reg.register(ContextDevSearchSource(settings=st, client=client))
     reg.register(GoogleCseSource(settings=st, client=client))
     return reg
 

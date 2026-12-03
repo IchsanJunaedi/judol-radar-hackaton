@@ -1,7 +1,7 @@
 """Adapter Search API resmi (opsional — hanya API sah berkuota, tanpa scraping SERP)."""
 
 import re
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import httpx
 
@@ -25,26 +25,48 @@ BRAVE_WEB_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
 GOOGLE_CSE_URL = "https://www.googleapis.com/customsearch/v1"
 CONTEXT_DEV_SEARCH_URL = "https://api.context.dev/v1/web/search"
 
-_X_HOSTS = {"x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"}
+_SOCIAL_HOSTS = {
+    "x.com",
+    "www.x.com",
+    "twitter.com",
+    "www.twitter.com",
+    "mobile.twitter.com",
+    "facebook.com",
+    "www.facebook.com",
+    "m.facebook.com",
+    "web.facebook.com",
+    "instagram.com",
+    "www.instagram.com",
+    "tiktok.com",
+    "www.tiktok.com",
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "youtu.be",
+    "t.me",
+    "telegram.me",
+    "threads.net",
+    "www.threads.net",
+}
 _URL_OR_DOMAIN_RE = re.compile(
-    r"(?:https?://)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]{1,63})+\.[a-z]{2,24}|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|net|org|fun|site|online|vip|xyz|cc|io|co|id|me|win|top|club|live|link|store|icu|app|biz|pro|info|bet|casino|games|slots|gg|pw|tk|ml|ga|cf|gq|click|space|world|today|tech|uno|wtf|lol|ink|asia|lat|bond|sbs|cfd|cam|mom|rest|shop|buzz|pics|monster|quest|beauty|hair|makeup|skin|cyou|work|fit|life|one|plus|zone|team|group|center|email|news|media|tv|fm|to|vc|ws|su|ru|de|uk|jp|kr|sg|my|th|vn|ph|in|br|mx|es|fr|it|nl|pl|se|no|fi|dk|ch|at|be|cz|hu|ro|bg|hr|si|sk|lt|lv|ee|ie|pt|gr|tr|il|ae|sa|za|ng|ke|gh|eg|ma|dz|tn|au|nz|ca|us))(?:/[^\s<>\"')\]\u2026]*)?",
+    r"(?:https?://)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]{1,63})+\.[a-z]{2,24}|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|net|org|fun|site|online|vip|xyz|cc|io|co|id|me|win|top|club|live|link|store|icu|app|biz|pro|info|bet|casino|games|slots|gg|pw|tk|ml|ga|cf|gq|click|space|world|today|tech|uno|wtf|lol|ink|asia|lat|bond|sbs|cfd|cam|mom|rest|shop|buzz|pics|monster|quest|beauty|hair|makeup|skin|cyou|work|fit|life|one|plus|zone|team|group|center|email|news|media|tv|fm|to|vc|ws|su|ru|de|uk|jp|kr|sg|my|th|vn|ph|in|br|mx|es|fr|it|nl|pl|se|no|fi|dk|ch|at|be|cz|hu|ro|bg|hr|si|sk|lt|lv|ee|ie|pt|gr|tr|il|ae|sa|za|ng|ke|gh|eg|ma|dz|tn|au|nz|ca|us))(?:/[^\s<>\"')\]\u2026\u3010\u3011]*)?",
     re.IGNORECASE,
 )
 
 
 def _extract_context_targets(url: str, title: str, description: str) -> list[str]:
-    """Ambil target URL langsung atau ekstrak domain eksternal jika hasil berasal dari X/Twitter."""
+    """Ambil target URL langsung atau ekstrak domain eksternal jika hasil berasal dari sosmed."""
     host = (urlparse(url).hostname or "").lower()
-    if host and host not in _X_HOSTS:
+    if host and host not in _SOCIAL_HOSTS:
         return [url]
     targets: list[str] = []
-    for text in (title, description):
+    for text in (unquote(url), title, description):
         if not text:
             continue
         for match in _URL_OR_DOMAIN_RE.finditer(text):
-            candidate = match.group(0).rstrip(".,;:!?…")
+            candidate = match.group(0).rstrip(".,;:!?…】")
             chost = (urlparse(candidate if "://" in candidate else f"https://{candidate}").hostname or "").lower()
-            if not chost or chost in _X_HOSTS or chost == "t.co":
+            if not chost or chost in _SOCIAL_HOSTS or chost == "t.co":
                 continue
             targets.append(candidate if "://" in candidate else f"https://{candidate}")
     return targets

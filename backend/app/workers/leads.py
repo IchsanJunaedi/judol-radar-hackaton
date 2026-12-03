@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -209,6 +210,21 @@ def enqueue_crawl_leads(
     next_depth = current_depth + 1
     expanded_leads: list[CrawlLead] = list(leads)
 
+    # Masukkan juga host tujuan akhir redirect (final_url) bila berbeda dari host induk.
+    if out.classification.risk_score >= st.crawl_lead_min_risk_score and out.fetch.final_url:
+        fin_norm = _try_normalize(out.fetch.final_url)
+        if fin_norm is not None:
+            f_url, f_host, f_reg = fin_norm
+            if (
+                f_host != parent.host
+                and f_host.removeprefix("www.") != parent.host.removeprefix("www.")
+                and not _is_noise_domain(f_reg)
+                and not _is_protected_public_domain(f_host)
+            ):
+                expanded_leads.append(
+                    CrawlLead(url=f_url, host=f_host, registrable_domain=f_reg, method="crawl_redirect")
+                )
+
     # Resolusi 1-langkah untuk CTA/ad-lead (mis. kolong.vip/diamond -> kolongtoto.games)
     for lead in leads:
         if lead.method not in ("crawl_ad_lead", "crawl_outbound_cta"):
@@ -318,6 +334,126 @@ def enqueue_infra_leads(
                     source="infra_expansion",
                     method=f"infra_{lead.pivot_type}",
                     raw_ref=f"{parent.host}->{lead.pivot_type}:{lead.pivot_value}",
+                    job_depth=next_depth,
+                    commit=False,
+                )
+        except InvalidTarget:
+            continue
+        if res.created:
+            created_hosts.append(res.candidate.host)
+    if commit:
+        db.commit()
+    return created_hosts
+
+
+_MIRROR_TLDS: tuple[str, ...] = (
+    "com",
+    "net",
+    "org",
+    "site",
+    "online",
+    "fun",
+    "vip",
+    "xyz",
+    "link",
+    "co",
+    "club",
+    "win",
+    "pro",
+    "top",
+    "cc",
+    "io",
+    "asia",
+    "click",
+    "store",
+    "live",
+)
+_BRAND_NUMBER_SUFFIXES = {"69", "77", "88", "99"}
+
+
+def _probe_live_mirror(host: str) -> str | None:
+    import socket
+
+    import httpx
+
+    try:
+        socket.gethostbyname(host)
+    except OSError:
+        return None
+    url = f"https://{host}/"
+    try:
+        with httpx.Client(timeout=4.0, follow_redirects=False, verify=False) as client:
+            resp = client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+            if resp.status_code < 500:
+                return url
+    except httpx.HTTPError:
+        return None
+    return None
+
+
+def enqueue_mirror_variants(
+    db: Session,
+    parent: Candidate,
+    out: AnalysisPipelineOutput,
+    *,
+    current_depth: int = 0,
+    settings: Settings | None = None,
+    commit: bool = False,
+    probe_fn: Any = None,
+) -> list[str]:
+    """Probe variasi TLD dan seri angka untuk domain berisiko tinggi (depth 0 saja)."""
+    import re
+    from concurrent.futures import ThreadPoolExecutor
+
+    st = settings or get_settings()
+    if (
+        not st.crawl_lead_auto_enqueue
+        or current_depth > 0
+        or out.classification.risk_score < 60
+        or _is_protected_public_domain(parent.host)
+        or _is_noise_domain(parent.registrable_domain)
+    ):
+        return []
+
+    reg = (parent.registrable_domain or "").lower()
+    if "." not in reg:
+        return []
+    label, tld = reg.split(".", 1)
+    if len(label) < 4:
+        return []
+
+    candidates_to_probe: list[str] = []
+    for alt_tld in _MIRROR_TLDS:
+        cand_host = f"{label}.{alt_tld}"
+        if cand_host != parent.host and cand_host != reg:
+            candidates_to_probe.append(cand_host)
+
+    m = re.match(r"^([a-z0-9-]{3,}?)([0-9]{1,2})$", label)
+    if m and m.group(2) not in _BRAND_NUMBER_SUFFIXES:
+        prefix = m.group(1)
+        for num in range(1, 26):
+            cand_host = f"{prefix}{num}.{tld}"
+            if cand_host != parent.host and cand_host != reg:
+                candidates_to_probe.append(cand_host)
+
+    if not candidates_to_probe:
+        return []
+
+    probe = probe_fn or _probe_live_mirror
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        live_urls = [u for u in pool.map(probe, candidates_to_probe) if u]
+
+    created_hosts: list[str] = []
+    next_depth = current_depth + 1
+    for url in live_urls:
+        try:
+            with db.begin_nested():
+                res = intake.ingest(
+                    db,
+                    url,
+                    source="mirror_probe",
+                    method="tld_or_number_probe",
+                    raw_ref=parent.first_url,
                     job_depth=next_depth,
                     commit=False,
                 )

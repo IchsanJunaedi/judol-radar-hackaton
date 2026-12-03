@@ -61,6 +61,10 @@ _NOISE_REGISTRABLE_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
+
+def _is_noise_domain(reg: str | None) -> bool:
+    return (reg or "").lower().strip(".") in _NOISE_REGISTRABLE_DOMAINS
+
 _CTA_OR_JUDOL_HINT_RE = re.compile(
     r"\b(?:daftar|login|register|masuk|main|claim|klaim|bonus|slot|togel|casino|"
     r"gacor|maxwin|rtp|alternatif|link[-_ ]?resmi|situs[-_ ]?resmi|bandar|jackpot)\b",

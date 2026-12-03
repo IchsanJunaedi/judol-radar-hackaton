@@ -43,10 +43,18 @@ def handle_discovery(payload: dict) -> None:
         runner = DiscoveryRunner(get_default_registry())
         if sources:
             for name in sources:
+                eff_query = query if isinstance(query, str) else None
+                if (
+                    name == "twitter_x"
+                    and eff_query
+                    and eff_query.lower().startswith("site:")
+                    and not eff_query.lower().startswith(("site:x.com", "site:twitter.com"))
+                ):
+                    eff_query = None
                 runner.run_source(
                     db,
                     name,
-                    query=query if isinstance(query, str) else None,
+                    query=eff_query,
                     limit=limit if isinstance(limit, int) else None,
                 )
         else:

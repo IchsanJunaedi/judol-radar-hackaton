@@ -471,7 +471,7 @@ def enqueue_mirror_variants(
 
 
 _AUTO_APPROVE_DOMAIN_HINT_RE = re.compile(
-    r"(slot|togel|toto|gacor|maxwin|hok[iy]|cuan|jud[io]|rtp|bet|casino|poker|jack|wd|jp|168|138|303|88|77|99|4d)",
+    r"(slot|togel|toto|gacor|maxwin|hok[iy]|cuan|jud[io]|casino|poker|168|138|303|88|77|99|(?<![a-z])(?:rtp|bet|jack|wd|jp|4d)(?![a-z]))",
     re.IGNORECASE,
 )
 

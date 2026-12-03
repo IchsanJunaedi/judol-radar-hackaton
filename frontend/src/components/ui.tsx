@@ -129,25 +129,16 @@ export function Card({
 export function DomainNoticeBanner({ compact = false }: { compact?: boolean }) {
   return (
     <div
-      className={`flex items-start gap-3 rounded-[6px] border border-[#3B4A45] border-l-2 border-l-[#4FFFDC] bg-[#191C1D] text-[#E1E3E4]/90 ${
-        compact ? "px-3.5 py-2.5 text-xs" : "px-4 py-3 text-xs sm:text-sm"
+      className={`flex items-center gap-2.5 rounded-[6px] border border-[#3B4A45] border-l-2 border-l-[#4FFFDC] bg-[#191C1D] text-[#84948E] ${
+        compact ? "px-3 py-1.5 text-[11px]" : "px-3.5 py-2 text-xs"
       }`}
     >
-      <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#4FFFDC]" />
-      <p className="leading-relaxed text-[#84948E]">
-        <strong className="font-display font-semibold text-[#E1E3E4]">Prinsip Operasional:</strong>{" "}
-        Semua domain yang belum dikonfirmasi panitia berstatus{" "}
-        <strong className="text-[#E1E3E4]">kandidat / diduga</strong>. Risk score hanya prioritas
-        investigasi, bukan bukti. Aksi <em className="text-[#E1E3E4]">Approve</em> reviewer hanya
-        mengubah status ke{" "}
-        <code className="rounded-[4px] border border-[#80FF9A]/35 bg-[#80FF9A]/10 px-1.5 py-0.5 font-mono text-[11px] text-[#80FF9A]">
-          REVIEWED
-        </code>{" "}
-        (persetujuan internal);{" "}
-        <code className="rounded-[4px] border border-[#80FF9A]/50 bg-[#80FF9A]/15 px-1.5 py-0.5 font-mono text-[11px] text-[#80FF9A]">
-          ACCEPTED
-        </code>{" "}
-        hanya dicatat dari konfirmasi resmi panitia.
+      <Info className="h-3.5 w-3.5 shrink-0 text-[#4FFFDC]" />
+      <p className="truncate">
+        <strong className="text-[#E1E3E4]">Aturan:</strong> Belum dikonfirmasi ={" "}
+        <strong className="text-[#E1E3E4]">kandidat/diduga</strong> · Approve &rarr;{" "}
+        <code className="font-mono text-[#80FF9A]">REVIEWED</code> ·{" "}
+        <code className="font-mono text-[#80FF9A]">ACCEPTED</code> khusus konfirmasi panitia.
       </p>
     </div>
   );

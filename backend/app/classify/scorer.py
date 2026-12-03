@@ -15,6 +15,7 @@ from app.classify.fp_detector import (
     detect_false_positives,
     detect_institutional_victim,
 )
+from app.classify.indonesia import detect_indonesia_target
 from app.classify.rules import SignalHit, evaluate_positive_signals
 from app.crawler.parser import ParsedPage
 from app.crawler.redirect import RedirectSummary
@@ -66,6 +67,10 @@ class ClassificationResult:
     likely_false_positive: bool
     # Indikasi domain institusi disusupi konten judol (kemungkinan korban, bukan operator).
     possible_hijack_victim: bool = False
+    is_indonesia_target: bool = True
+    filtered_non_indonesia: bool = False
+    indonesia_signals: list[str] = field(default_factory=list)
+    non_indonesia_signals: list[str] = field(default_factory=list)
     false_positive_kinds: list[str] = field(default_factory=list)
     positive_signals: list[SignalHit] = field(default_factory=list)
     fp_signals: list[FalsePositiveSignal] = field(default_factory=list)
@@ -80,6 +85,7 @@ def classify_page(
     ad_report: AdAnalysisReport | None = None,
     provider_report: ProviderFingerprintReport | None = None,
     source_confidence: str | None = None,
+    indonesia_only: bool = False,
 ) -> ClassificationResult:
     """Hitung risk score (0..100) + alasan terstruktur untuk prioritas review manusia."""
     pos_hits = evaluate_positive_signals(parsed, redirects)
@@ -144,7 +150,11 @@ def classify_page(
     # Domain institusi yang disusupi konten judol kemungkinan besar KORBAN, bukan operator:
     # jangan pernah memberi label "operator diduga" pada domain seperti itu.
     hijack_victim = hijack_hit is not None
-    suspected_operator = risk_score >= 50.0 and not likely_fp and not hijack_victim
+    id_target = detect_indonesia_target(parsed)
+    filtered_non_id = indonesia_only and not id_target.is_indonesia_target
+    suspected_operator = (
+        risk_score >= 50.0 and not likely_fp and not hijack_victim and not filtered_non_id
+    )
 
     reasons: list[str] = []
     if pos_hits:
@@ -168,6 +178,12 @@ def classify_page(
             "untuk judol; skor hanya didasarkan pada konten/struktur halaman."
         )
 
+    if filtered_non_id:
+        detail = ", ".join(id_target.non_indonesia_signals[:3]) or "tanpa sinyal lokal Indonesia"
+        reasons.append(
+            f"[filter:indonesia_only] Halaman tidak terdeteksi menyasar audiens Indonesia ({detail})."
+        )
+
     return ClassificationResult(
         url=parsed.base_url,
         host=parsed.base_host,
@@ -178,6 +194,10 @@ def classify_page(
         suspected_operator=suspected_operator,
         likely_false_positive=likely_fp,
         possible_hijack_victim=hijack_victim,
+        is_indonesia_target=id_target.is_indonesia_target,
+        filtered_non_indonesia=filtered_non_id,
+        indonesia_signals=id_target.indonesia_signals,
+        non_indonesia_signals=id_target.non_indonesia_signals,
         false_positive_kinds=fp_kinds,
         positive_signals=pos_hits,
         fp_signals=[*fp_hits, hijack_hit] if hijack_hit is not None else fp_hits,

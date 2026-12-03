@@ -3,7 +3,9 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Eye,
   Lock,
   Maximize2,
@@ -138,6 +140,25 @@ function ReviewWorkbench() {
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [evidenceTab, setEvidenceTab] = useState<"summary" | "text" | "infra" | "history">(
+    "summary"
+  );
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const handleCopyUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = url;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    setCopiedUrl(true);
+    setTimeout(() => setCopiedUrl(false), 1500);
+  };
 
   useEffect(() => {
     if (detail?.candidate.status) {
@@ -311,7 +332,12 @@ function ReviewWorkbench() {
       );
       await Promise.all([loadCandidates(), loadDetail(detail.candidate.id)]);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.detail : "Gagal menyimpan hasil review.");
+      if (err instanceof ApiError && err.status === 409 && err.detail.includes("version conflict")) {
+        await Promise.all([loadCandidates(), loadDetail(detail.candidate.id)]);
+        setActionError("Data kandidat baru saja diperbarui worker. Silakan klik tombol aksi sekali lagi.");
+      } else {
+        setActionError(err instanceof ApiError ? err.detail : "Gagal menyimpan hasil review.");
+      }
     } finally {
       setActionBusy(false);
     }
@@ -387,27 +413,18 @@ function ReviewWorkbench() {
   );
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <TwoToneHeading
-            primary="Review &"
-            muted="Evidence Viewer"
-            as="h1"
-            className="text-xl"
-          />
-          <p className="mt-0.5 text-xs text-[#84948E]">
-            Verifikasi manual kandidat domain diduga beserta bukti tangkapan layar, teks ekstraksi,
-            provenance, dan relasi infrastruktur.
-          </p>
-        </div>
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <span className="font-mono text-xs text-[#84948E]">
+          {candidates.length} kandidat ditampilkan
+        </span>
         <button
           type="button"
           onClick={() => {
             void loadCandidates();
             if (selectedId != null) void loadDetail(selectedId);
           }}
-          className="inline-flex items-center gap-2 rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3.5 py-2 text-xs font-medium text-[#E1E3E4] transition hover:border-[#4FFFDC]/60 hover:text-[#4FFFDC]"
+          className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3 py-1.5 text-xs font-medium text-[#E1E3E4] transition hover:border-[#4FFFDC]/60 hover:text-[#4FFFDC]"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? "animate-spin" : ""}`} />
           Segarkan
@@ -563,9 +580,36 @@ function ReviewWorkbench() {
                     <h2 className="mt-2 break-all font-mono text-lg font-bold text-[#E1E3E4]">
                       {detail.candidate.host}
                     </h2>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#84948E]">
-                      <span className="break-all">{detail.candidate.first_url}</span>
-                      <span>•</span>
+                    {detail.candidate.first_url ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <code className="max-w-full break-all select-all rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-2 py-1 font-mono text-[11px] text-[#4FFFDC]">
+                          {detail.candidate.first_url}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyUrl(detail.candidate.first_url!)}
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-2 py-1 font-mono text-[10px] font-bold transition ${
+                            copiedUrl
+                              ? "border-[#80FF9A]/60 bg-[#80FF9A]/15 text-[#80FF9A]"
+                              : "border-[#3B4A45] bg-[#1D2021] text-[#E1E3E4] hover:border-[#4FFFDC]/60 hover:text-[#4FFFDC]"
+                          }`}
+                          title="Salin URL ke clipboard"
+                        >
+                          {copiedUrl ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              Tersalin
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Salin URL
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    ) : null}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#84948E]">
                       <span>v{detail.candidate.version}</span>
                       <span>•</span>
                       <span>{formatDateTime(detail.candidate.created_at)}</span>
@@ -750,28 +794,99 @@ function ReviewWorkbench() {
                 </div>
               </div>
 
-              {/* AI Classification Signals */}
-              <section className="space-y-2.5">
-                <h3 className="font-mono text-[11px] font-bold uppercase tracking-widest text-[#4FFFDC]">
-                  Sinyal Klasifikasi AI (Prioritas Investigasi)
-                </h3>
-                {reasons.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {reasons.map((r, i) => (
-                      <div
-                        key={i}
-                        className="rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3 py-1.5 text-xs text-[#E1E3E4]"
-                      >
-                        {r}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-[#84948E]">Belum ada evidence klasifikasi.</p>
-                )}
-              </section>
+              {/* Evidence Section Tabs */}
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-[#3B4A45] pb-3">
+                {(
+                  [
+                    { id: "summary", label: "Ringkasan & Screenshot" },
+                    { id: "text", label: `Teks & Crawl (${detail.crawl_runs.length})` },
+                    { id: "infra", label: `Infrastruktur (${detail.infra_relations.length})` },
+                    {
+                      id: "history",
+                      label: `Provenance & Riwayat (${detail.observations.length + detail.reviews.length})`,
+                    },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setEvidenceTab(tab.id)}
+                    className={`rounded-[4px] border px-3 py-1.5 font-mono text-[11px] font-bold transition ${
+                      evidenceTab === tab.id
+                        ? "border-[#4FFFDC]/60 bg-[#4FFFDC]/10 text-[#4FFFDC]"
+                        : "border-[#3B4A45] bg-[#1D2021] text-[#84948E] hover:text-[#E1E3E4]"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
 
-              {/* Infrastructure Relations (IP, ASN, Registrar + Shared Domains) */}
+              {/* TAB: Ringkasan & Screenshot */}
+              {evidenceTab === "summary" && (
+                <div className="space-y-5">
+                  <section className="space-y-2.5">
+                    <h3 className="font-mono text-[11px] font-bold uppercase tracking-widest text-[#4FFFDC]">
+                      Sinyal Klasifikasi (Prioritas Investigasi)
+                    </h3>
+                    {reasons.length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {reasons.map((r, i) => (
+                          <div
+                            key={i}
+                            className="rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3 py-1.5 text-xs text-[#E1E3E4]"
+                          >
+                            {r}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#84948E]">Belum ada evidence klasifikasi.</p>
+                    )}
+                  </section>
+
+                  {detail.screenshot_url ? (
+                    <section className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-mono text-[11px] font-bold uppercase tracking-widest text-[#4FFFDC]">
+                          Screenshot Kandidat
+                        </h3>
+                        {screenshotSrc ? (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxOpen(true)}
+                            className="inline-flex items-center gap-1 font-mono text-xs font-bold text-[#4FFFDC] hover:text-[#80FF9A]"
+                          >
+                            <Maximize2 className="h-3.5 w-3.5" />
+                            Perbesar
+                          </button>
+                        ) : null}
+                      </div>
+                      {screenshotSrc ? (
+                        <div className="overflow-hidden rounded-[6px] border border-[#3B4A45] bg-[#0C0F10]">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={screenshotSrc}
+                            alt={`Screenshot kandidat ${detail.candidate.host}`}
+                            onClick={() => setLightboxOpen(true)}
+                            className="max-h-96 w-full cursor-zoom-in object-contain"
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 rounded-[6px] border border-[#3B4A45] bg-[#1D2021] p-4 font-mono text-xs text-[#84948E]">
+                          <Eye className="h-4 w-4 text-[#4FFFDC]" />
+                          Memuat screenshot...
+                        </div>
+                      )}
+                    </section>
+                  ) : (
+                    <p className="text-xs text-[#84948E]">Screenshot belum tersedia.</p>
+                  )}
+                </div>
+              )}
+
+              {/* TAB: Infrastruktur */}
+              {evidenceTab === "infra" && (
               <section className="space-y-3">
                 <div className="flex items-center gap-2">
                   <Network className="h-4 w-4 text-[#4FFFDC]" />
@@ -853,50 +968,15 @@ function ReviewWorkbench() {
                   </details>
                 ) : null}
               </section>
+              )}
 
-              {/* Screenshot Preview */}
-              {detail.screenshot_url ? (
-                <section className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-mono text-[11px] font-bold uppercase tracking-widest text-[#4FFFDC]">
-                      Pratinjau Screenshot Kandidat
-                    </h3>
-                    {screenshotSrc ? (
-                      <button
-                        type="button"
-                        onClick={() => setLightboxOpen(true)}
-                        className="inline-flex items-center gap-1 font-mono text-xs font-bold text-[#4FFFDC] hover:text-[#80FF9A]"
-                      >
-                        <Maximize2 className="h-3.5 w-3.5" />
-                        Perbesar
-                      </button>
-                    ) : null}
-                  </div>
-                  {screenshotSrc ? (
-                    <div className="overflow-hidden rounded-[6px] border border-[#3B4A45] bg-[#0C0F10]">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={screenshotSrc}
-                        alt={`Screenshot kandidat ${detail.candidate.host}`}
-                        onClick={() => setLightboxOpen(true)}
-                        className="max-h-96 w-full cursor-zoom-in object-contain"
-                      />
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2 rounded-[6px] border border-[#3B4A45] bg-[#1D2021] p-4 font-mono text-xs text-[#84948E]">
-                      <Eye className="h-4 w-4 text-[#4FFFDC]" />
-                      Memuat screenshot terautentikasi...
-                    </div>
-                  )}
-                </section>
-              ) : null}
-
-              {/* DOM Extracted Text & Crawl Runs */}
+              {/* TAB: Teks & Crawl */}
+              {evidenceTab === "text" && (
               <section className="space-y-3">
                 <h3 className="font-mono text-[11px] font-bold uppercase tracking-widest text-[#4FFFDC]">
-                  Pratinjau DOM / Teks Ekstraksi &amp; Riwayat Crawl ({detail.crawl_runs.length})
+                  Teks Ekstraksi &amp; Riwayat Crawl ({detail.crawl_runs.length})
                 </h3>
-                <pre className="max-h-52 overflow-auto whitespace-pre-wrap rounded-[6px] border border-[#3B4A45] bg-[#0C0F10] p-3 font-mono text-xs text-[#E1E3E4]/90">
+                <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-[6px] border border-[#3B4A45] bg-[#0C0F10] p-3 font-mono text-xs text-[#E1E3E4]/90">
                   {textSnippet ? textSnippet.slice(0, 2000) : "(Belum ada teks ekstraksi)"}
                 </pre>
 
@@ -935,8 +1015,11 @@ function ReviewWorkbench() {
                   </div>
                 ) : null}
               </section>
+              )}
 
-              {/* Source Provenance */}
+              {/* TAB: Provenance & Riwayat */}
+              {evidenceTab === "history" && (
+              <div className="space-y-5">
               <section className="space-y-2.5">
                 <h3 className="font-mono text-[11px] font-bold uppercase tracking-widest text-[#4FFFDC]">
                   Provenance Sumber ({detail.observations.length})
@@ -973,7 +1056,6 @@ function ReviewWorkbench() {
                 </div>
               </section>
 
-              {/* Review History */}
               <section className="space-y-2.5">
                 <h3 className="font-mono text-[11px] font-bold uppercase tracking-widest text-[#4FFFDC]">
                   Riwayat Review ({detail.reviews.length})
@@ -1027,6 +1109,8 @@ function ReviewWorkbench() {
                   </table>
                 </div>
               </section>
+              </div>
+              )}
             </div>
           ) : null}
         </Card>

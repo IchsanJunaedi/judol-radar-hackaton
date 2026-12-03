@@ -125,9 +125,8 @@ function LoginScreen() {
             as="h1"
             className="text-2xl tracking-wide"
           />
-          <p className="mt-1.5 text-xs text-[#84948E]">
-            AI Cybersecurity Command Center — Discovery, Verifikasi Manual &amp; Submission Kandidat
-            Domain Diduga Judi Online
+          <p className="mt-1 text-xs text-[#84948E]">
+            Masuk dengan API Bearer Token untuk mulai verifikasi kandidat.
           </p>
         </div>
 
@@ -135,16 +134,6 @@ function LoginScreen() {
           onSubmit={handleSubmit}
           className="space-y-4 rounded-[6px] border border-[#3B4A45] bg-[#191C1D] p-6"
         >
-          <div className="flex items-center justify-between border-b border-[#3B4A45]/70 pb-3">
-            <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#84948E]">
-              OPERATOR AUTHENTICATION
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-[#80FF9A]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#80FF9A]" />
-              INTERNAL
-            </span>
-          </div>
-
           <div>
             <span className="mb-2 block font-mono text-[11px] font-bold uppercase tracking-wider text-[#E1E3E4]">
               Pilih Operator (Masuk Cepat)
@@ -190,13 +179,6 @@ function LoginScreen() {
               required
               className="w-full rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3.5 py-2.5 font-mono text-sm text-[#E1E3E4] placeholder-[#84948E]/60 outline-none transition focus:border-[#4FFFDC]"
             />
-            <p className="mt-2 text-xs text-[#84948E]">
-              Token diverifikasi melalui{" "}
-              <code className="font-mono text-[#4FFFDC]/90">GET /api/users/me</code>. Mendukung
-              role <code className="font-mono text-[#E1E3E4]">admin</code>,{" "}
-              <code className="font-mono text-[#E1E3E4]">reviewer</code>, dan{" "}
-              <code className="font-mono text-[#E1E3E4]">submitter</code>.
-            </p>
           </div>
 
           <ErrorAlert message={error} />
@@ -206,7 +188,7 @@ function LoginScreen() {
             disabled={submitting || loading || !tokenInput.trim()}
             className="w-full rounded-[4px] bg-[#14E2C0] px-4 py-2.5 font-display text-sm font-bold text-[#0C0F10] transition hover:bg-[#4FFFDC] disabled:cursor-not-allowed disabled:opacity-45"
           >
-            {submitting || loading ? "Memverifikasi token..." : "Masuk ke Operator Workbench"}
+            {submitting || loading ? "Memverifikasi..." : "Masuk"}
           </button>
         </form>
 
@@ -290,9 +272,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Navigation (independently scrollable) */}
         <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-          <div className="px-2.5 pb-1.5 pt-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#84948E]">
-            Command Modules
-          </div>
           {visibleNav.map((item) => {
             const Icon = item.icon;
             const active =
@@ -301,29 +280,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`group flex items-start gap-3 rounded-[4px] border px-3 py-2.5 transition ${
+                className={`group flex items-center gap-3 rounded-[4px] border px-3 py-2.5 transition ${
                   active
                     ? "border-[#4FFFDC]/45 bg-[#4FFFDC]/[0.08] text-[#4FFFDC]"
                     : "border-transparent text-[#84948E] hover:border-[#3B4A45] hover:bg-[#191C1D] hover:text-[#E1E3E4]"
                 }`}
               >
                 <Icon
-                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                  className={`h-4 w-4 shrink-0 ${
                     active ? "text-[#4FFFDC]" : "text-[#84948E] group-hover:text-[#E1E3E4]"
                   }`}
                 />
-                <div className="min-w-0">
-                  <div
-                    className={`font-display text-sm font-semibold leading-tight ${
-                      active ? "text-[#E1E3E4]" : ""
-                    }`}
-                  >
-                    {item.label}
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[#84948E]">
-                    {item.description}
-                  </div>
-                </div>
+                <span
+                  className={`truncate font-display text-sm font-medium ${
+                    active ? "text-[#E1E3E4]" : ""
+                  }`}
+                >
+                  {item.label}
+                </span>
               </Link>
             );
           })}
@@ -471,9 +445,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className="text-base leading-tight"
                 />
               )}
-              <div className="hidden text-xs text-[#84948E] sm:block">
-                Sistem investigasi &amp; verifikasi kandidat domain diduga perjudian online
-              </div>
             </div>
           </div>
 

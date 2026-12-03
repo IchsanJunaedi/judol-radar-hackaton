@@ -1,0 +1,136 @@
+name: judol_radar
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: judol_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-judol}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-judol_local}
+      POSTGRES_DB: ${POSTGRES_DB:-judol_radar}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - judol_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-judol} -d ${POSTGRES_DB:-judol_radar}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: "256m"
+    restart: unless-stopped
+    networks:
+      - judol_net
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: judol_migrate
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-judol}:${POSTGRES_PASSWORD:-judol_local}@db:5432/${POSTGRES_DB:-judol_radar}
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - judol_net
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: judol_searxng
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - ./searxng:/etc/searxng:rw
+    environment:
+      SEARXNG_BASE_URL: http://localhost:8081/
+    mem_limit: "256m"
+    restart: unless-stopped
+    networks:
+      - judol_net
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: judol_api
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-judol}:${POSTGRES_PASSWORD:-judol_local}@db:5432/${POSTGRES_DB:-judol_radar}
+      SCREENSHOT_DIR: /app/data/screenshots
+      EVIDENCE_DIR: /app/data/evidence
+      SEARXNG_BASE_URL: http://searxng:8080
+    ports:
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - ./data:/app/data
+    mem_limit: "384m"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      searxng:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - judol_net
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: judol_worker
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-judol}:${POSTGRES_PASSWORD:-judol_local}@db:5432/${POSTGRES_DB:-judol_radar}
+      SCREENSHOT_DIR: /app/data/screenshots
+      EVIDENCE_DIR: /app/data/evidence
+      SEARXNG_BASE_URL: http://searxng:8080
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.cli", "run-worker", "1"]
+    volumes:
+      - ./data:/app/data
+    shm_size: "256m"
+    mem_limit: "600m"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      searxng:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - judol_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: judol_frontend
+    environment:
+      BACKEND_URL: http://judol_api:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: "384m"
+    depends_on:
+      - api
+    restart: unless-stopped
+    networks:
+      - judol_net
+
+volumes:
+  judol_pgdata:
+
+networks:
+  judol_net:
+    driver: bridge

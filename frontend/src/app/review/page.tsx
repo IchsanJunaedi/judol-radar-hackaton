@@ -166,13 +166,15 @@ function ReviewWorkbench() {
     }
   }, [detail?.candidate.id, detail?.candidate.status]);
 
-  const loadCandidates = useCallback(async () => {
+  const loadCandidates = useCallback(async (silent = false) => {
     if (!token || !user || user.role === "submitter") {
       setLoadingList(false);
       return;
     }
-    setLoadingList(true);
-    setListError(null);
+    if (!silent) {
+      setLoadingList(true);
+      setListError(null);
+    }
     try {
       const list = await fetchCandidates(token, {
         status: statusFilter || undefined,
@@ -183,27 +185,37 @@ function ReviewWorkbench() {
       });
       setCandidates(list);
     } catch (err) {
-      setListError(err instanceof ApiError ? err.detail : "Gagal memuat daftar kandidat.");
+      if (!silent) {
+        setListError(err instanceof ApiError ? err.detail : "Gagal memuat daftar kandidat.");
+      }
     } finally {
-      setLoadingList(false);
+      if (!silent) {
+        setLoadingList(false);
+      }
     }
   }, [token, user, statusFilter, invOnly, search, sort]);
 
   const loadDetail = useCallback(
-    async (cid: number) => {
+    async (cid: number, silent = false) => {
       if (!token) return;
-      setLoadingDetail(true);
-      setDetailError(null);
-      setActionError(null);
-      setActionSuccess(null);
+      if (!silent) {
+        setLoadingDetail(true);
+        setDetailError(null);
+        setActionError(null);
+        setActionSuccess(null);
+      }
       try {
         const d = await fetchCandidateDetail(token, cid);
         setDetail(d);
       } catch (err) {
-        setDetailError(err instanceof ApiError ? err.detail : "Gagal memuat detail kandidat.");
-        setDetail(null);
+        if (!silent) {
+          setDetailError(err instanceof ApiError ? err.detail : "Gagal memuat detail kandidat.");
+          setDetail(null);
+        }
       } finally {
-        setLoadingDetail(false);
+        if (!silent) {
+          setLoadingDetail(false);
+        }
       }
     },
     [token]
@@ -218,6 +230,19 @@ function ReviewWorkbench() {
       void loadDetail(selectedId);
     }
   }, [selectedId, token, user, loadDetail]);
+
+  // Auto-sync tiap 5 detik agar perubahan antar operator langsung tampil tanpa refresh
+  useEffect(() => {
+    if (!token || !user || user.role === "submitter") return;
+    const id = setInterval(() => {
+      if (document.visibilityState !== "visible" || actionBusy) return;
+      void loadCandidates(true);
+      if (selectedId != null) {
+        void loadDetail(selectedId, true);
+      }
+    }, 5000);
+    return () => clearInterval(id);
+  }, [token, user, actionBusy, selectedId, loadCandidates, loadDetail]);
 
   // Fetch authenticated screenshot blob when detail changes
   useEffect(() => {
@@ -358,6 +383,8 @@ function ReviewWorkbench() {
   const textSnippet = detail?.latest_bundle?.extracted_text || "";
   const infraEv = detail?.evidence.find((e) => e.kind === "infra_intel");
   const adEv = detail?.evidence.find((e) => e.kind === "ad_analysis");
+  const latestNoteReview = detail?.reviews.find((r) => Boolean((r.reason || r.notes)?.trim()));
+  const latestNoteText = (latestNoteReview?.reason || latestNoteReview?.notes || "").trim();
 
   const isLockedByOther =
     Boolean(detail?.candidate.lock_active) && detail?.candidate.locked_by_user_id !== user.id;
@@ -741,13 +768,26 @@ function ReviewWorkbench() {
                       disabled={
                         actionBusy ||
                         detail.candidate.status === "ACCEPTED" ||
-                        targetStatus === detail.candidate.status
+                        (targetStatus === detail.candidate.status && !reasonOrNotes.trim())
                       }
                       className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#4FFFDC]/60 bg-[#4FFFDC]/15 px-3 py-1.5 font-display text-xs font-bold text-[#4FFFDC] transition hover:bg-[#4FFFDC]/25 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       Simpan Status
                     </button>
                   </div>
+
+                  {latestNoteReview && latestNoteText ? (
+                    <div className="rounded-[4px] border border-[#3B4A45] bg-[#111415] px-3 py-2 text-xs">
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-[#4FFFDC]">
+                        <span>Catatan Terakhir</span>
+                        <span className="text-[#84948E]">
+                          {latestNoteReview.reviewer_name} &middot;{" "}
+                          {formatDateTime(latestNoteReview.created_at)}
+                        </span>
+                      </div>
+                      <p className="whitespace-pre-wrap text-[#E1E3E4]">{latestNoteText}</p>
+                    </div>
+                  ) : null}
 
                   <ErrorAlert message={actionError} />
                   <SuccessAlert message={actionSuccess} />

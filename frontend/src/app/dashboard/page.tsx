@@ -59,13 +59,15 @@ export default function DashboardPage() {
   const [requeueMsg, setRequeueMsg] = useState<string | null>(null);
   const [requeueing, setRequeueing] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (silent = false) => {
     if (!token || !user || user.role === "submitter") {
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [m, j] = await Promise.all([
         fetchMetrics(token),
@@ -74,15 +76,29 @@ export default function DashboardPage() {
       setMetrics(m);
       setJobStats(j);
     } catch (err) {
-      setError(err instanceof ApiError ? err.detail : "Gagal memuat metrik dashboard.");
+      if (!silent) {
+        setError(err instanceof ApiError ? err.detail : "Gagal memuat metrik dashboard.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [token, user]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!token || !user || user.role === "submitter") return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadData(true);
+      }
+    }, 5000);
+    return () => clearInterval(id);
+  }, [token, user, loadData]);
 
   const handleRequeueFailed = async () => {
     setRequeueing(true);

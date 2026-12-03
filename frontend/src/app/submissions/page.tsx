@@ -50,6 +50,7 @@ export default function SubmissionsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"queue" | "batches">("queue");
 
   // Batch creation form
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -160,6 +161,7 @@ export default function SubmissionsPage() {
       );
       setSelectedBatchId(res.batch.id);
       setBatchDetail(res);
+      setActiveTab("batches");
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Gagal membuat batch submission.");
@@ -246,51 +248,61 @@ export default function SubmissionsPage() {
     "w-full rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3 py-2 text-xs text-[#E1E3E4] placeholder-[#84948E]/70 outline-none transition focus:border-[#4FFFDC]";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <TwoToneHeading
-            primary="Submission &"
-            muted="Export Batch"
-            as="h1"
-            className="text-xl"
-          />
-          <p className="mt-0.5 text-xs text-[#84948E]">
-            Kelola antrean kandidat berstatus{" "}
-            <code className="font-mono text-[#80FF9A]">REVIEWED</code>, buat batch export manual
-            CSV/TXT, dan catat konfirmasi resmi panitia.
-          </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab("queue")}
+            className={`rounded-[4px] border px-3.5 py-1.5 font-display text-xs font-semibold transition ${
+              activeTab === "queue"
+                ? "border-[#4FFFDC]/60 bg-[#4FFFDC]/10 text-[#4FFFDC]"
+                : "border-[#3B4A45] bg-[#1D2021] text-[#84948E] hover:text-[#E1E3E4]"
+            }`}
+          >
+            Antrean &amp; Buat Batch ({queueData?.count ?? 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("batches")}
+            className={`rounded-[4px] border px-3.5 py-1.5 font-display text-xs font-semibold transition ${
+              activeTab === "batches"
+                ? "border-[#4FFFDC]/60 bg-[#4FFFDC]/10 text-[#4FFFDC]"
+                : "border-[#3B4A45] bg-[#1D2021] text-[#84948E] hover:text-[#E1E3E4]"
+            }`}
+          >
+            Riwayat Batch &amp; Panitia ({batches.length})
+          </button>
         </div>
+
         <button
           type="button"
           onClick={() => void loadAll()}
           disabled={loading}
-          className="inline-flex items-center gap-2 rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3.5 py-2 text-xs font-medium text-[#E1E3E4] transition hover:border-[#4FFFDC]/60 hover:text-[#4FFFDC] disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3 py-1.5 text-xs font-medium text-[#E1E3E4] transition hover:border-[#4FFFDC]/60 hover:text-[#4FFFDC] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           Segarkan
         </button>
       </div>
 
-      {/* Batch Limit Warning Banner */}
+      {/* Compact Batch Config Notice */}
       {queueData?.config ? (
-        <div className="flex items-start gap-3 rounded-[6px] border border-[#FFB95F]/45 bg-[#FFB95F]/10 px-4 py-3 text-xs text-[#FFB95F]">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FFB95F]" />
-          <div className="space-y-1">
-            <p className="font-display font-semibold text-[#E1E3E4]">{queueData.config.notice}</p>
-            <p className="font-mono text-[11px] text-[#FFB95F]">
-              Max batch size: <strong>{queueData.config.max_batch_size}</strong> • Jeda antar batch:{" "}
-              <strong>{queueData.config.batch_interval_seconds} detik</strong> •{" "}
-              <strong>Export manual</strong> (tanpa auto-submit)
-            </p>
-          </div>
+        <div className="flex items-center gap-2.5 rounded-[6px] border border-[#FFB95F]/40 bg-[#FFB95F]/10 px-3.5 py-2 text-[11px] text-[#FFB95F]">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate font-mono">
+            Maks {queueData.config.max_batch_size}/batch · Jeda{" "}
+            {queueData.config.batch_interval_seconds}d · Export manual (batas dari konfigurasi,
+            belum diverifikasi panitia)
+          </span>
         </div>
       ) : null}
 
       <ErrorAlert message={error} />
       <SuccessAlert message={successMsg} />
 
-      {/* Section 1: Submission Queue & Create Batch */}
+      {/* TAB 1: Submission Queue & Create Batch */}
+      {activeTab === "queue" && (
       <div className="grid gap-5 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#3B4A45]/70 pb-3">
@@ -453,8 +465,10 @@ export default function SubmissionsPage() {
           </form>
         </Card>
       </div>
+      )}
 
-      {/* Section 2: Batches List & Selected Batch Detail */}
+      {/* TAB 2: Batches List & Selected Batch Detail */}
+      {activeTab === "batches" && (
       <div className="grid gap-5 xl:grid-cols-12">
         <Card className="xl:col-span-4">
           <div className="mb-3 border-b border-[#3B4A45]/70 pb-3">
@@ -717,6 +731,7 @@ export default function SubmissionsPage() {
           )}
         </Card>
       </div>
+      )}
     </div>
   );
 }

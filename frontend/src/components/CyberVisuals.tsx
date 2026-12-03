@@ -8,15 +8,16 @@ import React from "react";
  */
 export function GeometricRadarCore() {
   return (
-    <div className="relative mx-auto flex aspect-square w-full max-w-[360px] items-center justify-center">
-      {/* Subtle architectural grid backdrop */}
-      <div
-        className="pointer-events-none absolute inset-4 rounded-full border border-[#3B4A45]/60 bg-[#0C0F10]/80"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at center, rgba(79,255,220,0.08) 0%, rgba(17,20,21,0) 68%)",
-        }}
-      />
+    <div className="mx-auto flex w-full max-w-[360px] flex-col items-center gap-3">
+      <div className="relative flex aspect-square w-full items-center justify-center">
+        {/* Subtle architectural grid backdrop */}
+        <div
+          className="pointer-events-none absolute inset-4 rounded-full border border-[#3B4A45]/60 bg-[#0C0F10]/80"
+          style={{
+            backgroundImage:
+              "radial-gradient(circle at center, rgba(79,255,220,0.08) 0%, rgba(17,20,21,0) 68%)",
+          }}
+        />
 
       <svg
         viewBox="0 0 360 360"
@@ -162,9 +163,10 @@ export function GeometricRadarCore() {
           270°
         </text>
       </svg>
+      </div>
 
       {/* Bottom Telemetry Caption */}
-      <div className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-[#3B4A45] bg-[#0C0F10] px-3 py-1 font-mono text-[10px] tracking-widest text-[#4FFFDC]">
+      <div className="whitespace-nowrap rounded-full border border-[#3B4A45] bg-[#0C0F10] px-3 py-1 font-mono text-[10px] tracking-widest text-[#4FFFDC]">
         CORE RADAR • 7 ADAPTERS SYNCED
       </div>
     </div>

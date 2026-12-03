@@ -568,6 +568,7 @@ def run_analysis_pipeline(
         ad_report=ads,
         provider_report=providers,
         source_confidence=source_confidence,
+        indonesia_only=st.filter_indonesia_only,
     )
     rdap_rep: RdapReport | None = None
     if rdap_fn is not None:

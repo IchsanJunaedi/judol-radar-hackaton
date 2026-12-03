@@ -135,27 +135,16 @@ export default function DashboardPage() {
   );
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <TwoToneHeading
-            primary="Dashboard &"
-            muted="Metrik Operasional"
-            as="h1"
-            className="text-xl"
-          />
-          <p className="mt-0.5 text-xs text-[#84948E]">
-            Ringkasan pipeline discovery, verifikasi kandidat diduga, dan status worker job.
-          </p>
-        </div>
+    <div className="space-y-5">
+      <div className="flex items-center justify-end">
         <button
           type="button"
           onClick={() => void loadData()}
           disabled={loading}
-          className="inline-flex items-center gap-2 rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3.5 py-2 text-xs font-medium text-[#E1E3E4] transition hover:border-[#4FFFDC]/60 hover:text-[#4FFFDC] disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3 py-1.5 text-xs font-medium text-[#E1E3E4] transition hover:border-[#4FFFDC]/60 hover:text-[#4FFFDC] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Segarkan Data
+          Segarkan
         </button>
       </div>
 
@@ -164,123 +153,99 @@ export default function DashboardPage() {
 
       {loading && !metrics ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-          {Array.from({ length: 10 }).map((_, idx) => (
+          {Array.from({ length: 5 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-24 animate-pulse rounded-[6px] border border-[#3B4A45] bg-[#191C1D]"
+              className="h-20 animate-pulse rounded-[6px] border border-[#3B4A45] bg-[#191C1D]"
             />
           ))}
         </div>
       ) : metrics ? (
         <>
-          {/* Row 1: 5-Column Primary Operational KPIs */}
-          <section className="space-y-2.5">
-            <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#84948E]">
-              Pipeline KPI Utama
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-              <KpiCard
-                label="Total Observasi"
-                value={metrics.total_discovered}
-                sub="Total temuan masuk"
-              />
-              <KpiCard
-                label="Kandidat Unik"
-                value={metrics.unique_candidates}
-                sub={`Duplikat internal: ${formatPercent(metrics.internal_duplicate_rate)}`}
-              />
-              <KpiCard
-                label="Menunggu Review"
-                value={metrics.awaiting_review}
-                sub="Status EVIDENCE_READY"
-                accent="text-[#4FFFDC]"
-                highlighted
-              />
-              <KpiCard
-                label="Perlu Investigasi"
-                value={metrics.needs_investigation}
-                sub="Ditandai investigate"
-                accent="text-[#FFB95F]"
-              />
-              <KpiCard
-                label="Approved Internal"
-                value={metrics.approved_internal}
-                sub="Status REVIEWED (belum final)"
-                accent="text-[#80FF9A]"
-              />
-            </div>
-          </section>
+          {/* 5 Primary KPIs */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+            <KpiCard
+              label="Kandidat Unik"
+              value={metrics.unique_candidates}
+              sub={`${metrics.total_discovered} observasi`}
+            />
+            <KpiCard
+              label="Siap Review"
+              value={metrics.awaiting_review}
+              sub="EVIDENCE_READY"
+              accent="text-[#4FFFDC]"
+              highlighted
+            />
+            <KpiCard
+              label="Investigasi"
+              value={metrics.needs_investigation}
+              sub="Perlu cek lanjut"
+              accent="text-[#FFB95F]"
+            />
+            <KpiCard
+              label="Approved Internal"
+              value={metrics.approved_internal}
+              sub="REVIEWED"
+              accent="text-[#80FF9A]"
+            />
+            <KpiCard
+              label="Accepted Panitia"
+              value={metrics.accepted_committee}
+              sub={`Submitted/Pending: ${metrics.submitted}/${metrics.pending}`}
+              accent="text-[#80FF9A]"
+            />
+          </div>
 
-          {/* Row 2: 5-Column Confirmation & Accuracy Metrics */}
-          <section className="space-y-2.5">
-            <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#84948E]">
-              Metrik Konfirmasi &amp; Akurasi
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-              <KpiCard
-                label="Ditolak (Reviewer)"
-                value={metrics.rejected_reviewer}
-                sub={`Rejection rate: ${formatPercent(metrics.rejection_rate)}`}
-                accent="text-[#FFB2B7]"
-              />
-              <KpiCard
-                label="Submitted / Pending"
-                value={`${metrics.submitted} / ${metrics.pending}`}
-                sub="Menunggu konfirmasi panitia"
-                accent="text-[#FFB95F]"
-              />
-              <KpiCard
-                label="Accepted (Panitia)"
-                value={metrics.accepted_committee}
-                sub={`Ditolak panitia: ${metrics.rejected_committee}`}
-                accent="text-[#80FF9A]"
-              />
-              <KpiCard
-                label="False Positive Rate"
-                value={formatPercent(metrics.false_positive_rate)}
-                sub="Berdasarkan klasifikasi otomatis"
-              />
-              {metrics.official_results_available && metrics.acceptance_rate !== null ? (
-                <KpiCard
-                  label="Acceptance Rate (Resmi)"
-                  value={formatPercent(metrics.acceptance_rate)}
-                  sub="Berdasarkan konfirmasi panitia"
-                  accent="text-[#80FF9A]"
-                />
-              ) : (
-                <div className="flex flex-col justify-between rounded-[6px] border border-dashed border-[#3B4A45] bg-[#191C1D]/60 p-4">
-                  <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#84948E]">
-                    Acceptance Rate (Resmi)
-                  </div>
-                  <div className="mt-2 flex items-start gap-1.5 text-xs text-[#84948E]">
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#84948E]" />
-                    <span>Belum tersedia sebelum ada hasil resmi panitia.</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
+          {/* Compact Rates Strip */}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-[6px] border border-[#3B4A45] bg-[#191C1D] px-4 py-2.5 font-mono text-xs">
+            <span className="text-[#84948E]">
+              Duplikat:{" "}
+              <strong className="text-[#E1E3E4]">
+                {formatPercent(metrics.internal_duplicate_rate)}
+              </strong>
+            </span>
+            <span className="text-[#84948E]">
+              Ditolak Reviewer:{" "}
+              <strong className="text-[#FFB2B7]">
+                {metrics.rejected_reviewer} ({formatPercent(metrics.rejection_rate)})
+              </strong>
+            </span>
+            <span className="text-[#84948E]">
+              False Positive:{" "}
+              <strong className="text-[#E1E3E4]">
+                {formatPercent(metrics.false_positive_rate)}
+              </strong>
+            </span>
+            {metrics.official_results_available && metrics.acceptance_rate !== null ? (
+              <span className="text-[#84948E]">
+                Acceptance Rate (Resmi):{" "}
+                <strong className="text-[#80FF9A]">
+                  {formatPercent(metrics.acceptance_rate)}
+                </strong>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[#84948E]">
+                <AlertCircle className="h-3.5 w-3.5" />
+                Acceptance Rate: menunggu hasil panitia
+              </span>
+            )}
+          </div>
 
           {/* Pipeline Breakdown + Job Queue Stats */}
           <div className="grid gap-5 lg:grid-cols-3">
             <Card className={user.role === "admin" ? "lg:col-span-2" : "lg:col-span-3"}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#3B4A45]/70 pb-3">
-                <div>
-                  <TwoToneHeading
-                    primary="Distribusi Status"
-                    muted="Kandidat"
-                    as="h2"
-                    className="text-sm"
-                  />
-                  <p className="mt-0.5 text-xs text-[#84948E]">
-                    Alur state machine dari DISCOVERED hingga konfirmasi resmi panitia.
-                  </p>
-                </div>
+                <TwoToneHeading
+                  primary="Distribusi Status"
+                  muted="Kandidat"
+                  as="h2"
+                  className="text-sm"
+                />
                 <Link
                   href="/review"
                   className="font-mono text-xs font-bold text-[#4FFFDC] transition hover:text-[#80FF9A]"
                 >
-                  Buka Antrean Review &rarr;
+                  Antrean Review &rarr;
                 </Link>
               </div>
               <div className="space-y-3">

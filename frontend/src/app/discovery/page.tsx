@@ -46,6 +46,7 @@ export default function DiscoveryPage() {
   const [loadingSources, setLoadingSources] = useState(true);
   const [sourcesError, setSourcesError] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<DiscoveryLiveStatus | null>(null);
+  const [activeTab, setActiveTab] = useState<"live" | "run" | "intake">("live");
 
   // Run Discovery state
   const [selectedSource, setSelectedSource] = useState("");
@@ -213,33 +214,49 @@ export default function DiscoveryPage() {
     "w-full rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3 py-2 text-sm text-[#E1E3E4] placeholder-[#84948E]/70 outline-none transition focus:border-[#4FFFDC]";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Compact Tab Bar + Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <TwoToneHeading
-            primary="Discovery &"
-            muted="Intake Kandidat"
-            as="h1"
-            className="text-xl"
-          />
-          <p className="mt-0.5 text-xs text-[#84948E]">
-            Jalankan adapter discovery, impor laporan publik, atau tambahkan kandidat domain diduga
-            secara manual/CSV.
-          </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: "live", label: "Live Monitor" },
+              { id: "run", label: `Jalankan Discovery (${sources.length})` },
+              { id: "intake", label: "Intake Manual & Import" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`rounded-[4px] border px-3.5 py-1.5 font-display text-xs font-semibold transition ${
+                activeTab === tab.id
+                  ? "border-[#4FFFDC]/60 bg-[#4FFFDC]/10 text-[#4FFFDC]"
+                  : "border-[#3B4A45] bg-[#1D2021] text-[#84948E] hover:text-[#E1E3E4]"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
+
         <button
           type="button"
-          onClick={() => void loadSources()}
+          onClick={() => {
+            void loadSources();
+            void loadLiveStatus();
+          }}
           disabled={loadingSources}
-          className="inline-flex items-center gap-2 rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3.5 py-2 text-xs font-medium text-[#E1E3E4] transition hover:border-[#4FFFDC]/60 hover:text-[#4FFFDC] disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3 py-1.5 text-xs font-medium text-[#E1E3E4] transition hover:border-[#4FFFDC]/60 hover:text-[#4FFFDC] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loadingSources ? "animate-spin" : ""}`} />
-          Muat Ulang Sumber
+          Segarkan
         </button>
       </div>
 
-      {/* Live Engine Activity & Auto-Rotation */}
-      {liveStatus && (
+      {/* TAB 1: Live Engine Activity & Auto-Rotation */}
+      {activeTab === "live" && (
+        liveStatus ? (
         <Card>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[#3B4A45]/70 pb-3">
             <div className="flex items-center gap-2">
@@ -429,9 +446,13 @@ export default function DiscoveryPage() {
             )}
           </div>
         </Card>
+        ) : (
+          <EmptyState title="Memuat status live engine..." />
+        )
       )}
 
-      {/* Discovery Sources (2-col grid) + Run Discovery Panel */}
+      {/* TAB 2: Discovery Sources (2-col grid) + Run Discovery Panel */}
+      {activeTab === "run" && (
       <div className="grid gap-5 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <div className="mb-4 flex items-center justify-between border-b border-[#3B4A45]/70 pb-3">
@@ -607,8 +628,10 @@ export default function DiscoveryPage() {
           </div>
         </Card>
       </div>
+      )}
 
-      {/* Bottom 3 Cards: Manual Intake, CSV Import, Public Report Import */}
+      {/* TAB 3: Manual Intake, CSV Import, Public Report Import */}
+      {activeTab === "intake" && (
       <div className="grid gap-5 lg:grid-cols-3">
         {/* Manual Single Candidate Intake */}
         <Card>
@@ -789,6 +812,7 @@ export default function DiscoveryPage() {
           </div>
         </Card>
       </div>
+      )}
     </div>
   );
 }

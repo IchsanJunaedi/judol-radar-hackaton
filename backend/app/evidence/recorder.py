@@ -45,9 +45,13 @@ def is_reviewable_evidence(
     *,
     suspected_operator: bool = False,
     min_risk: float = 50.0,
+    is_indonesia_target: bool = True,
+    require_indonesia_target: bool = False,
 ) -> bool:
     """Crawl OK + sinyal cukup kuat untuk antrean manusia (bukan sekadar hostname/token CT)."""
     if not is_reviewable_crawl(crawl_status):
+        return False
+    if require_indonesia_target and not is_indonesia_target:
         return False
     if suspected_operator:
         return True
@@ -97,6 +101,10 @@ class EvidenceBundle:
     suspected_operator: bool = False
     likely_false_positive: bool = False
     possible_hijack_victim: bool = False
+    is_indonesia_target: bool = True
+    filtered_non_indonesia: bool = False
+    indonesia_signals: list[str] = field(default_factory=list)
+    non_indonesia_signals: list[str] = field(default_factory=list)
     disclaimer: str = RISK_SCORE_DISCLAIMER
     recorded_at: str = field(default_factory=lambda: _utcnow().isoformat())
 
@@ -169,6 +177,10 @@ def build_evidence_bundle(
         suspected_operator=classification.suspected_operator,
         likely_false_positive=classification.likely_false_positive,
         possible_hijack_victim=classification.possible_hijack_victim,
+        is_indonesia_target=classification.is_indonesia_target,
+        filtered_non_indonesia=classification.filtered_non_indonesia,
+        indonesia_signals=list(classification.indonesia_signals),
+        non_indonesia_signals=list(classification.non_indonesia_signals),
         disclaimer=classification.disclaimer,
     )
 
@@ -183,6 +195,7 @@ class EvidenceRecorder:
         settings: Settings | None = None,
     ) -> None:
         st = settings or get_settings()
+        self._settings = st
         self._root = Path(evidence_dir or st.evidence_dir)
 
     def save_to_filesystem(
@@ -296,6 +309,10 @@ class EvidenceRecorder:
                     "suspected_operator": bundle.suspected_operator,
                     "likely_false_positive": bundle.likely_false_positive,
                     "possible_hijack_victim": bundle.possible_hijack_victim,
+                    "is_indonesia_target": bundle.is_indonesia_target,
+                    "filtered_non_indonesia": bundle.filtered_non_indonesia,
+                    "indonesia_signals": bundle.indonesia_signals,
+                    "non_indonesia_signals": bundle.non_indonesia_signals,
                     "disclaimer": bundle.disclaimer,
                 },
             )
@@ -396,12 +413,14 @@ class EvidenceRecorder:
         # EVIDENCE_READY hanya untuk crawl yang menghasilkan halaman nyata. Target mati,
         # timeout, SSRF-blocked, atau ditolak robots tetap di ANALYZED dengan alasan eksplisit
         # agar tidak mengisi antrean review operator dengan halaman kosong.
-        min_review_risk = get_settings().evidence_min_risk_for_review
+        min_review_risk = self._settings.evidence_min_risk_for_review
         reviewable = is_reviewable_evidence(
             crawl_status,
             bundle.risk_score,
             suspected_operator=bundle.suspected_operator,
             min_risk=min_review_risk,
+            is_indonesia_target=bundle.is_indonesia_target,
+            require_indonesia_target=self._settings.filter_indonesia_only,
         )
         if cur == CandidateStatus.ANALYZED and files is not None and reviewable:
             check_transition(cur, CandidateStatus.EVIDENCE_READY)

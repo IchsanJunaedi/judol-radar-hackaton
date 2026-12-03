@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     # Ekspansi lead/redirect hanya dari halaman dengan sinyal kuat (kurangi rantai sampah CT).
     crawl_lead_min_risk_score: float = 55.0
     evidence_min_risk_for_review: float = 50.0
+    # Saring kandidat agar hanya target audiens Indonesia yang masuk antrean review.
+    filter_indonesia_only: bool = True
     # Satu lompatan dalam situs untuk form /daftar|login bila landing kosong (depth 1).
     crawler_follow_operational_subpages: bool = True
     crawler_max_operational_subpages: int = 1

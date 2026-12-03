@@ -183,16 +183,8 @@ export default function AdminPage() {
     "w-full rounded-[4px] border border-[#3B4A45] bg-[#1D2021] px-3 py-2 text-sm text-[#E1E3E4] placeholder-[#84948E]/70 outline-none transition focus:border-[#4FFFDC]";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <TwoToneHeading primary="Admin &" muted="Audit Log" as="h1" className="text-xl" />
-          <p className="mt-0.5 text-xs text-[#84948E]">
-            Kelola akun operator &amp; token API (khusus admin) serta pantau jejak audit seluruh
-            aktivitas sistem.
-          </p>
-        </div>
-
         {/* Toggle Switch: Manajemen Pengguna / Audit Log */}
         <div className="inline-flex rounded-[4px] border border-[#3B4A45] bg-[#0C0F10] p-1">
           {isAdmin ? (

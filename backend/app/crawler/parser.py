@@ -73,6 +73,8 @@ class ParsedPage:
     base_registrable_domain: str | None
     title: str = ""
     meta_description: str = ""
+    html_lang: str | None = None
+    og_locale: str | None = None
     canonical_url: str | None = None
     visible_text: str = ""
     # Teks yang ada di DOM namun disembunyikan CSS (display:none, visibility:hidden,
@@ -203,16 +205,27 @@ def parse_html(html: str, base_url: str, *, max_text_chars: int = 20_000) -> Par
 
     title = _WHITESPACE_RE.sub(" ", (soup.title.string or "")).strip() if soup.title else ""
 
+    html_lang: str | None = None
+    html_tag = soup.find("html")
+    if isinstance(html_tag, Tag):
+        raw_lang = str(html_tag.get("lang") or "").strip()
+        if raw_lang:
+            html_lang = raw_lang[:32]
+
     meta_desc = ""
+    og_locale: str | None = None
     meta_refresh_url: str | None = None
     for meta in soup.find_all("meta"):
         if not isinstance(meta, Tag):
             continue
         name = str(meta.get("name") or "").strip().lower()
+        prop = str(meta.get("property") or "").strip().lower()
         http_equiv = str(meta.get("http-equiv") or "").strip().lower()
         content = str(meta.get("content") or "").strip()
         if name == "description" and content and not meta_desc:
             meta_desc = _WHITESPACE_RE.sub(" ", content)[:500]
+        if prop == "og:locale" and content and og_locale is None:
+            og_locale = content[:32]
         if http_equiv == "refresh" and content and meta_refresh_url is None:
             m = _META_REFRESH_URL_RE.search(content)
             if m:
@@ -368,6 +381,8 @@ def parse_html(html: str, base_url: str, *, max_text_chars: int = 20_000) -> Par
         base_registrable_domain=base_reg,
         title=title[:300],
         meta_description=meta_desc,
+        html_lang=html_lang,
+        og_locale=og_locale,
         canonical_url=canonical_url,
         visible_text=visible_text,
         hidden_text=hidden_text,

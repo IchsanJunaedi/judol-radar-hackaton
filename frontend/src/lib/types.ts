@@ -333,3 +333,45 @@ export interface TwitterResultsResponse {
   evidence_ready_count: number;
   items: TwitterResultItem[];
 }
+
+export type LinkBoardGroupKey =
+  | "approved"
+  | "analyzed"
+  | "discovered"
+  | "investigation"
+  | "rejected";
+
+export interface LinkCardEntry {
+  candidate_id: number;
+  url: string;
+  host: string;
+  status: string;
+  risk_score: number | null;
+  needs_investigation: boolean;
+  used?: boolean;
+}
+
+export interface LinkCard {
+  card_index: number;
+  link_count: number;
+  links: LinkCardEntry[];
+  copy_text: string;
+}
+
+export interface LinkBoardGroup {
+  key: LinkBoardGroupKey;
+  label: string;
+  total_links: number;
+  card_count: number;
+  cards: LinkCard[];
+}
+
+export interface LinkBoardResponse {
+  config: {
+    card_size: number;
+    batch_interval_seconds: number;
+    config_unverified_notice: string;
+  };
+  used_candidate_ids: number[];
+  groups: LinkBoardGroup[];
+}

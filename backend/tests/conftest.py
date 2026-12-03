@@ -33,7 +33,8 @@ def db(factory):
         s.execute(
             text(
                 "TRUNCATE users, candidates, observations, audit_log, jobs, infra_edge, "
-                "crawl_runs, evidence, reviews, submission_batches, submission_items "
+                "crawl_runs, evidence, reviews, submission_batches, submission_items, "
+                "link_board_used_marks "
                 "RESTART IDENTITY CASCADE"
             )
         )

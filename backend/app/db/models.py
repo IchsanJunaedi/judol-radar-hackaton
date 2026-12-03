@@ -261,3 +261,15 @@ class SubmissionItem(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+class LinkBoardUsedMark(Base):
+    """Tanda bersama: link kandidat sudah dipakai (sinkron antar operator di link board)."""
+
+    __tablename__ = "link_board_used_marks"
+
+    candidate_id: Mapped[int] = mapped_column(
+        ForeignKey("candidates.id", ondelete="CASCADE"), primary_key=True
+    )
+    marked_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

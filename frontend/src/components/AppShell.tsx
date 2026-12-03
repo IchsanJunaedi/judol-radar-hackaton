@@ -13,6 +13,7 @@ import {
   Radar,
   SearchCode,
   Send,
+  LayoutGrid,
   Shield,
   X,
 } from "lucide-react";
@@ -75,6 +76,15 @@ const NAV_ITEMS: NavItem[] = [
     description: "Batch export & konfirmasi panitia",
     icon: Send,
     roles: ["admin", "submitter"],
+  },
+  {
+    href: "/link-board",
+    label: "Link Board",
+    titlePrimary: "Link",
+    titleMuted: "Board",
+    description: "Kartu 20 URL siap salin",
+    icon: LayoutGrid,
+    roles: ["admin", "reviewer", "submitter"],
   },
   {
     href: "/admin",

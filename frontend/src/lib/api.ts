@@ -7,6 +7,7 @@ import type {
   DiscoveryRunReport,
   DiscoverySourceInfo,
   TwitterResultsResponse,
+  LinkBoardResponse,
   IntakeBatchSummary,
   IntakeOneResult,
   JobStats,
@@ -335,3 +336,32 @@ export const fetchAuditLogs = (
   const qs = sp.toString();
   return apiRequest<AuditLogEntry[]>(`/api/audit${qs ? `?${qs}` : ""}`, token);
 };
+
+// ---------- Link board ----------
+export const fetchLinkBoard = (token: string, groups?: string) => {
+  const qs = groups?.trim() ? `?groups=${encodeURIComponent(groups.trim())}` : "";
+  return apiRequest<LinkBoardResponse>(`/api/link-board${qs}`, token);
+};
+
+export const setLinkBoardUsage = (
+  token: string,
+  payload: { candidate_id: number; used: boolean }
+) =>
+  apiRequest<{ candidate_id: number; used: boolean }>("/api/link-board/usage", token, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+
+export const bulkSetLinkBoardUsage = (
+  token: string,
+  payload: { candidate_ids: number[]; used: boolean }
+) =>
+  apiRequest<{ updated: number; used: boolean }>("/api/link-board/usage/bulk", token, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+
+export const resetLinkBoardUsage = (token: string) =>
+  apiRequest<{ cleared: number }>("/api/link-board/usage/reset", token, {
+    method: "POST",
+  });

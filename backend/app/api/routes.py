@@ -41,6 +41,14 @@ from app.providers.registry import PROVIDER_REGISTRY
 from app.queue import jobs
 from app.review import service as review_svc
 from app.submission import service as sub_svc
+from app.link_cards.service import (
+    LinkBoardUsageError,
+    build_link_board,
+    bulk_set_link_board_used,
+    clear_link_board_used,
+    parse_group_filter,
+    set_link_board_used,
+)
 
 router = APIRouter()
 
@@ -812,6 +820,112 @@ def audit_logs(
     _: User = Depends(intake_roles),
 ) -> list[dict]:
     return review_svc.list_audit_logs(db, action=action, entity_type=entity_type, limit=limit)
+
+
+
+
+
+# ---------- link board (kartu salin URL) ----------
+link_board_roles = require_roles(Role.REVIEWER, Role.SUBMITTER)
+
+
+@router.get("/link-board")
+def get_link_board(
+    groups: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(link_board_roles),
+) -> dict:
+    """Kartu link siap salin, dikelompokkan per status (20 URL/kartu dari konfigurasi)."""
+    parsed = parse_group_filter(groups)
+    submitter_view = user.role == Role.SUBMITTER.value
+    return build_link_board(db, groups=parsed, submitter_view=submitter_view)
+
+
+
+class LinkBoardUsageIn(BaseModel):
+    candidate_id: int = Field(ge=1)
+    used: bool
+
+
+@router.put("/link-board/usage")
+def put_link_board_usage(
+    body: LinkBoardUsageIn,
+    db: Session = Depends(get_db),
+    actor: User = Depends(link_board_roles),
+) -> dict:
+    cand = db.get(Candidate, body.candidate_id)
+    if cand is None:
+        raise HTTPException(404, "candidate not found")
+    submitter_view = actor.role == Role.SUBMITTER.value
+    try:
+        set_link_board_used(
+            db, cand, actor, used=body.used, submitter_view=submitter_view
+        )
+    except LinkBoardUsageError as e:
+        raise HTTPException(403, str(e)) from e
+    auth.audit(
+        db,
+        actor,
+        "link_board.used" if body.used else "link_board.unused",
+        "candidate",
+        str(body.candidate_id),
+        {"candidate_id": body.candidate_id, "used": body.used},
+    )
+    db.commit()
+    return {"candidate_id": body.candidate_id, "used": body.used}
+
+
+class LinkBoardBulkUsageIn(BaseModel):
+    candidate_ids: list[int] = Field(min_length=1)
+    used: bool
+
+
+@router.put("/link-board/usage/bulk")
+def put_link_board_usage_bulk(
+    body: LinkBoardBulkUsageIn,
+    db: Session = Depends(get_db),
+    actor: User = Depends(link_board_roles),
+) -> dict:
+    submitter_view = actor.role == Role.SUBMITTER.value
+    try:
+        updated = bulk_set_link_board_used(
+            db,
+            body.candidate_ids,
+            actor,
+            used=body.used,
+            submitter_view=submitter_view,
+        )
+    except LinkBoardUsageError as e:
+        status = 404 if "not found" in str(e).lower() else 422
+        raise HTTPException(status, str(e)) from e
+    auth.audit(
+        db,
+        actor,
+        "link_board.bulk_used" if body.used else "link_board.bulk_unused",
+        "link_board",
+        None,
+        {"count": updated, "used": body.used},
+    )
+    db.commit()
+    return {"updated": updated, "used": body.used}
+
+
+@router.post("/link-board/usage/reset")
+def reset_link_board_usage(
+    db: Session = Depends(get_db),
+    actor: User = Depends(link_board_roles),
+) -> dict:
+    cleared = clear_link_board_used(db)
+    auth.audit(
+        db,
+        actor,
+        "link_board.reset_used",
+        "link_board",
+        None,
+        {"cleared": cleared},
+    )
+    db.commit()
+    return {"cleared": cleared}
 
 
 # ---------- submission manager & konfirmasi panitia (Phase 7) ----------

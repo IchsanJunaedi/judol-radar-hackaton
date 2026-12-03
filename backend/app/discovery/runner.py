@@ -162,6 +162,7 @@ class DiscoveryRunner:
                 "duplicates": summary.duplicates,
                 "invalid": summary.invalid,
                 "filtered_noise": summary.filtered_noise,
+                "quota_remaining": result.quota_remaining,
                 "error": result.error,
             },
         )

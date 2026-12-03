@@ -55,6 +55,24 @@ def handle_discovery(payload: dict) -> None:
             )
 
 
+_AUTO_CONTEXT_DEV_QUERIES = (
+    '"link gacor" "daftar" "slot"',
+    '"link cuan" "slot" "maxwin"',
+    '"rtp live" "slot gacor hari ini"',
+    '"bandar togel terpercaya" "4d"',
+    '"situs slot88" "login" "daftar"',
+    '"depo 10k" "slot gacor" "bonus new member"',
+    '"link alternatif" "slot gacor" "rtp"',
+    'site:x.com "link gacor" OR "link cuan"',
+    'site:x.com "slot gacor" "daftar"',
+    'site:facebook.com "slot gacor"',
+    'site:facebook.com "link gacor" "daftar"',
+    'site:t.me "link alternatif" "togel"',
+    'site:tiktok.com "link gacor" "slot"',
+    'site:.co.id "slot gacor"',
+)
+
+
 def _start_discovery_scheduler(factory, stop: threading.Event) -> threading.Thread | None:
     st = get_settings()
     if st.discovery_auto_interval_seconds <= 0:
@@ -65,9 +83,12 @@ def _start_discovery_scheduler(factory, stop: threading.Event) -> threading.Thre
     def _loop() -> None:
         idx = 0
         while not stop.wait(st.discovery_auto_interval_seconds):
-            payload: dict[str, object] = {"sources": sources or None, "limit": 15}
+            payload: dict[str, object] = {"sources": sources or None, "limit": 20}
             if providers and (not sources or "provider_discovery" in sources):
                 payload["query"] = providers[idx % len(providers)]
+                idx += 1
+            elif "context_dev" in sources:
+                payload["query"] = _AUTO_CONTEXT_DEV_QUERIES[idx % len(_AUTO_CONTEXT_DEV_QUERIES)]
                 idx += 1
             with factory() as db:
                 queue_jobs.enqueue(

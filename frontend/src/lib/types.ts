@@ -306,6 +306,10 @@ export interface DiscoveryLiveStatus {
     failed: number;
   };
   evidence_ready_count: number;
+  token_balances?: {
+    context_dev_credits: number | null;
+    twitter_x_credits: number | null;
+  };
   recent_runs: DiscoveryLiveRun[];
 }
 

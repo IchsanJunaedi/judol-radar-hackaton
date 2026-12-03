@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import service as auth
 from app.auth.deps import current_user, require_roles
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.monitoring import get_runtime_monitor
 from app.core.normalize import InvalidTarget
 from app.core.status import SUBMITTER_VISIBLE, CandidateStatus
@@ -279,6 +279,57 @@ def list_discovery_sources(
     return registry.all_statuses()
 
 
+_TOKEN_BALANCE_CACHE: dict[str, tuple[float, int | None]] = {}
+
+
+def _get_api_token_balances(db: Session, st: Settings) -> dict[str, int | None]:
+    import time
+
+    import httpx
+
+    ctx_credits: int | None = None
+    latest_ctx_logs = list(
+        db.scalars(
+            select(AuditLog)
+            .where(AuditLog.action == "discovery.run", AuditLog.entity_id == "context_dev")
+            .order_by(AuditLog.id.desc())
+            .limit(10)
+        )
+    )
+    for row in latest_ctx_logs:
+        rem = (row.detail or {}).get("quota_remaining")
+        if isinstance(rem, int):
+            ctx_credits = rem
+            break
+
+    tw_credits: int | None = None
+    tw_key = st.twitterapi_io_key.get_secret_value().strip()
+    if tw_key:
+        now_m = time.monotonic()
+        cached = _TOKEN_BALANCE_CACHE.get("twitter_x")
+        if cached and now_m - cached[0] < 60.0:
+            tw_credits = cached[1]
+        else:
+            try:
+                resp = httpx.get(
+                    "https://api.twitterapi.io/oapi/my/info",
+                    headers={"X-API-Key": tw_key},
+                    timeout=3.0,
+                )
+                if resp.status_code == 200:
+                    val = resp.json().get("recharge_credits")
+                    if isinstance(val, int):
+                        tw_credits = val
+            except Exception:
+                tw_credits = cached[1] if cached else None
+            _TOKEN_BALANCE_CACHE["twitter_x"] = (now_m, tw_credits)
+
+    return {
+        "context_dev_credits": ctx_credits,
+        "twitter_x_credits": tw_credits,
+    }
+
+
 @router.get("/discovery/live-status")
 def discovery_live_status(
     db: Session = Depends(get_db),
@@ -390,6 +441,7 @@ def discovery_live_status(
         ],
         "job_queue": jobs.stats(db),
         "evidence_ready_count": evidence_ready,
+        "token_balances": _get_api_token_balances(db, st),
         "recent_runs": [
             {
                 "id": a.id,

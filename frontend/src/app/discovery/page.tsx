@@ -279,7 +279,7 @@ export default function DiscoveryPage() {
             </Link>
           </div>
 
-          <div className="mb-4 grid gap-3 sm:grid-cols-4">
+          <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="rounded-[6px] border border-[#3B4A45] bg-[#1D2021] p-3">
               <div className="font-mono text-[10px] uppercase text-[#84948E]">Engine Sedang Jalan</div>
               <div className="mt-1 font-mono text-xs font-semibold text-[#E1E3E4]">
@@ -311,6 +311,27 @@ export default function DiscoveryPage() {
               <div className="font-mono text-[10px] uppercase text-[#84948E]">Provider Rotasi</div>
               <div className="mt-1 truncate font-mono text-[11px] text-[#84948E]">
                 {liveStatus.rotation_providers.join(" → ")}
+              </div>
+            </div>
+            <div className="rounded-[6px] border border-[#3B4A45] bg-[#1D2021] p-3">
+              <div className="font-mono text-[10px] uppercase text-[#84948E]">Sisa Token API</div>
+              <div className="mt-1 space-y-0.5 font-mono text-xs text-[#E1E3E4]">
+                <div>
+                  Context.dev:{" "}
+                  <span className="font-semibold text-[#4FFFDC]">
+                    {liveStatus.token_balances?.context_dev_credits != null
+                      ? liveStatus.token_balances.context_dev_credits.toLocaleString("id-ID")
+                      : "-"}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#84948E]">
+                  Twitter/X:{" "}
+                  <span className="text-[#E1E3E4]">
+                    {liveStatus.token_balances?.twitter_x_credits != null
+                      ? liveStatus.token_balances.twitter_x_credits.toLocaleString("id-ID")
+                      : "-"}
+                  </span>
+                </div>
               </div>
             </div>
           </div>

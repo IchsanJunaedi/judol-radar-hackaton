@@ -410,10 +410,13 @@ def enqueue_mirror_variants(
     from concurrent.futures import ThreadPoolExecutor
 
     st = settings or get_settings()
+    has_domain_hint = bool(_AUTO_APPROVE_DOMAIN_HINT_RE.search(parent.host or ""))
     if (
         not st.crawl_lead_auto_enqueue
         or current_depth > 0
-        or out.classification.risk_score < 60
+        or (out.classification.risk_score < 60 and not has_domain_hint)
+        or out.classification.likely_false_positive
+        or out.classification.possible_hijack_victim
         or _is_protected_public_domain(parent.host)
         or _is_noise_domain(parent.registrable_domain)
     ):

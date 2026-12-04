@@ -157,7 +157,8 @@ def _run_worker_cmd(concurrency: int) -> int:
                 error=out.fetch.error,
                 commit=False,
             )
-            maybe_auto_approve_candidate(db, cand, out, settings=st, commit=True)
+            maybe_auto_approve_candidate(db, cand, out, settings=st, commit=False)
+            db.commit()
 
     pool.register(ANALYZE_JOB, handle_analyze)
     pool.register(DISCOVERY_JOB, handle_discovery)

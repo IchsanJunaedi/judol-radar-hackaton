@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import service as auth
 from app.auth.deps import current_user, require_roles
-from app.core.config import Settings, get_settings
+from app.core.config import get_settings
 from app.core.monitoring import get_runtime_monitor
 from app.core.normalize import InvalidTarget
 from app.core.status import SUBMITTER_VISIBLE, CandidateStatus
@@ -41,14 +41,6 @@ from app.providers.registry import PROVIDER_REGISTRY
 from app.queue import jobs
 from app.review import service as review_svc
 from app.submission import service as sub_svc
-from app.link_cards.service import (
-    LinkBoardUsageError,
-    build_link_board,
-    bulk_set_link_board_used,
-    clear_link_board_used,
-    parse_group_filter,
-    set_link_board_used,
-)
 
 router = APIRouter()
 
@@ -287,57 +279,6 @@ def list_discovery_sources(
     return registry.all_statuses()
 
 
-_TOKEN_BALANCE_CACHE: dict[str, tuple[float, int | None]] = {}
-
-
-def _get_api_token_balances(db: Session, st: Settings) -> dict[str, int | None]:
-    import time
-
-    import httpx
-
-    ctx_credits: int | None = None
-    latest_ctx_logs = list(
-        db.scalars(
-            select(AuditLog)
-            .where(AuditLog.action == "discovery.run", AuditLog.entity_id == "context_dev")
-            .order_by(AuditLog.id.desc())
-            .limit(10)
-        )
-    )
-    for row in latest_ctx_logs:
-        rem = (row.detail or {}).get("quota_remaining")
-        if isinstance(rem, int):
-            ctx_credits = rem
-            break
-
-    tw_credits: int | None = None
-    tw_key = st.twitterapi_io_key.get_secret_value().strip()
-    if tw_key:
-        now_m = time.monotonic()
-        cached = _TOKEN_BALANCE_CACHE.get("twitter_x")
-        if cached and now_m - cached[0] < 60.0:
-            tw_credits = cached[1]
-        else:
-            try:
-                resp = httpx.get(
-                    "https://api.twitterapi.io/oapi/my/info",
-                    headers={"X-API-Key": tw_key},
-                    timeout=3.0,
-                )
-                if resp.status_code == 200:
-                    val = resp.json().get("recharge_credits")
-                    if isinstance(val, int):
-                        tw_credits = val
-            except Exception:
-                tw_credits = cached[1] if cached else None
-            _TOKEN_BALANCE_CACHE["twitter_x"] = (now_m, tw_credits)
-
-    return {
-        "context_dev_credits": ctx_credits,
-        "twitter_x_credits": tw_credits,
-    }
-
-
 @router.get("/discovery/live-status")
 def discovery_live_status(
     db: Session = Depends(get_db),
@@ -449,7 +390,6 @@ def discovery_live_status(
         ],
         "job_queue": jobs.stats(db),
         "evidence_ready_count": evidence_ready,
-        "token_balances": _get_api_token_balances(db, st),
         "recent_runs": [
             {
                 "id": a.id,
@@ -803,6 +743,98 @@ def change_candidate_status_endpoint(
         raise HTTPException(422, str(e)) from e
 
 
+class DossierBuildIn(BaseModel):
+    submission_id: str | None = None
+    team: str = "JUDOL RADAR Team"
+    contact: str = "ketua@example.com"
+    peer_domains: list[str] = Field(default_factory=list)
+    abuse_tickets: list[dict] = Field(default_factory=list)
+    manual_payments: list[dict] = Field(default_factory=list)
+
+
+@router.post("/candidates/{cid}/dossier")
+def build_candidate_dossier(
+    cid: int,
+    body: DossierBuildIn | None = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> dict:
+    import re
+    from app.submission.dossier_builder import build_dossier_package
+
+    c = _get_candidate_or_404(db, cid)
+    req = body or DossierBuildIn()
+    sub_id = req.submission_id or f"SUB-{c.id:06d}"
+
+    peers = list(req.peer_domains)
+    if not peers:
+        # Auto-lookup peer klaster dari DB berdasarkan prefix brand (tanpa angka ekor & TLD)
+        stem = c.host.split(".")[0]
+        prefix = re.sub(r"\d+$", "", stem)
+        if len(prefix) < 5:
+            prefix = stem
+        if len(prefix) >= 5:
+            db_peers = db.scalars(
+                select(Candidate.host)
+                .where(Candidate.host != c.host, Candidate.host.ilike(f"{prefix}%"))
+                .order_by(Candidate.risk_score.desc().nullslast(), Candidate.id.desc())
+                .limit(12)
+            ).all()
+            peers = list(db_peers)
+
+    art = build_dossier_package(
+        c.host,
+        submission_id=sub_id,
+        team=req.team,
+        contact=req.contact,
+        peer_domains=peers,
+        abuse_tickets=req.abuse_tickets,
+        manual_payments=req.manual_payments,
+    )
+    return {
+        "submission_id": art.submission_id,
+        "seed_domain": art.seed_domain,
+        "pdf_size_bytes": art.pdf_size_bytes,
+        "pdf_url": f"/api/candidates/{c.id}/dossier.pdf",
+        "claims_url": f"/api/candidates/{c.id}/claims.json",
+        "total_raw_points": art.total_raw_points,
+        "capped_points": art.capped_points,
+        "ai_used": art.ai_used,
+        "ai_tokens": art.ai_tokens,
+        "claims": art.claims,
+    }
+
+
+@router.get("/candidates/{cid}/dossier.pdf")
+def download_candidate_dossier_pdf(
+    cid: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> FileResponse:
+    from pathlib import Path
+
+    c = _get_candidate_or_404(db, cid)
+    pdf_path = Path(get_settings().dossier_dir) / c.host / "dossier.pdf"
+    if not pdf_path.is_file():
+        raise HTTPException(404, "Dossier PDF belum dibuat. Jalankan POST /api/candidates/{cid}/dossier terlebih dahulu.")
+    return FileResponse(path=str(pdf_path), media_type="application/pdf", filename=f"dossier_{c.host}.pdf")
+
+
+@router.get("/candidates/{cid}/claims.json")
+def download_candidate_claims_json(
+    cid: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(intake_roles),
+) -> FileResponse:
+    from pathlib import Path
+
+    c = _get_candidate_or_404(db, cid)
+    claims_path = Path(get_settings().dossier_dir) / c.host / "claims.json"
+    if not claims_path.is_file():
+        raise HTTPException(404, "claims.json belum dibuat.")
+    return FileResponse(path=str(claims_path), media_type="application/json", filename=f"claims_{c.host}.json")
+
+
 @router.get("/metrics")
 def dashboard_metrics(
     db: Session = Depends(get_db),
@@ -820,112 +852,6 @@ def audit_logs(
     _: User = Depends(intake_roles),
 ) -> list[dict]:
     return review_svc.list_audit_logs(db, action=action, entity_type=entity_type, limit=limit)
-
-
-
-
-
-# ---------- link board (kartu salin URL) ----------
-link_board_roles = require_roles(Role.REVIEWER, Role.SUBMITTER)
-
-
-@router.get("/link-board")
-def get_link_board(
-    groups: str | None = None,
-    db: Session = Depends(get_db),
-    user: User = Depends(link_board_roles),
-) -> dict:
-    """Kartu link siap salin, dikelompokkan per status (20 URL/kartu dari konfigurasi)."""
-    parsed = parse_group_filter(groups)
-    submitter_view = user.role == Role.SUBMITTER.value
-    return build_link_board(db, groups=parsed, submitter_view=submitter_view)
-
-
-
-class LinkBoardUsageIn(BaseModel):
-    candidate_id: int = Field(ge=1)
-    used: bool
-
-
-@router.put("/link-board/usage")
-def put_link_board_usage(
-    body: LinkBoardUsageIn,
-    db: Session = Depends(get_db),
-    actor: User = Depends(link_board_roles),
-) -> dict:
-    cand = db.get(Candidate, body.candidate_id)
-    if cand is None:
-        raise HTTPException(404, "candidate not found")
-    submitter_view = actor.role == Role.SUBMITTER.value
-    try:
-        set_link_board_used(
-            db, cand, actor, used=body.used, submitter_view=submitter_view
-        )
-    except LinkBoardUsageError as e:
-        raise HTTPException(403, str(e)) from e
-    auth.audit(
-        db,
-        actor,
-        "link_board.used" if body.used else "link_board.unused",
-        "candidate",
-        str(body.candidate_id),
-        {"candidate_id": body.candidate_id, "used": body.used},
-    )
-    db.commit()
-    return {"candidate_id": body.candidate_id, "used": body.used}
-
-
-class LinkBoardBulkUsageIn(BaseModel):
-    candidate_ids: list[int] = Field(min_length=1)
-    used: bool
-
-
-@router.put("/link-board/usage/bulk")
-def put_link_board_usage_bulk(
-    body: LinkBoardBulkUsageIn,
-    db: Session = Depends(get_db),
-    actor: User = Depends(link_board_roles),
-) -> dict:
-    submitter_view = actor.role == Role.SUBMITTER.value
-    try:
-        updated = bulk_set_link_board_used(
-            db,
-            body.candidate_ids,
-            actor,
-            used=body.used,
-            submitter_view=submitter_view,
-        )
-    except LinkBoardUsageError as e:
-        status = 404 if "not found" in str(e).lower() else 422
-        raise HTTPException(status, str(e)) from e
-    auth.audit(
-        db,
-        actor,
-        "link_board.bulk_used" if body.used else "link_board.bulk_unused",
-        "link_board",
-        None,
-        {"count": updated, "used": body.used},
-    )
-    db.commit()
-    return {"updated": updated, "used": body.used}
-
-
-@router.post("/link-board/usage/reset")
-def reset_link_board_usage(
-    db: Session = Depends(get_db),
-    actor: User = Depends(link_board_roles),
-) -> dict:
-    cleared = clear_link_board_used(db)
-    auth.audit(
-        db,
-        actor,
-        "link_board.reset_used",
-        "link_board",
-        None,
-        {"cleared": cleared},
-    )
-    db.commit()
-    return {"cleared": cleared}
 
 
 # ---------- submission manager & konfirmasi panitia (Phase 7) ----------

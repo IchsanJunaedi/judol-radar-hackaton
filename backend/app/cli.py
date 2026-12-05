@@ -3,8 +3,10 @@
 - python -m app.cli run-worker [concurrency]
 """
 
+import json
 import sys
 import threading
+from pathlib import Path
 
 from app.auth.service import AuthError, create_user
 from app.core.config import get_settings
@@ -176,6 +178,145 @@ def _run_worker_cmd(concurrency: int) -> int:
     return 0
 
 
+def _parse_flag(argv: list[str], name: str) -> bool:
+    return name in argv
+
+
+def _parse_opt(argv: list[str], name: str) -> str | None:
+    if name not in argv:
+        return None
+    i = argv.index(name)
+    if i + 1 >= len(argv):
+        return None
+    return argv[i + 1]
+
+
+def _capture_payments_cmd(argv: list[str]) -> int:
+    domain = _parse_opt(argv, "--domain")
+    if not domain:
+        print("capture-payments: wajib --domain <seed_domain>")
+        return 2
+    from app.dossier.manual_evidence import collect_manual_payments
+    from app.dossier.payment_capture import write_manual_payments_json
+
+    pause_s = _parse_opt(argv, "--pause")
+    out = _parse_opt(argv, "--out")
+    res = collect_manual_payments(
+        domain,
+        output_dir=out,
+        headed=_parse_flag(argv, "--headed") or None,
+        pause_on_register_seconds=float(pause_s) if pause_s else None,
+        skip_register=_parse_flag(argv, "--skip-register"),
+    )
+    if out:
+        write_manual_payments_json(res, Path(out) / "manual_payments.json")
+    print(json.dumps(res.to_api_payload(), indent=2, default=str))
+    return 0 if res.manual_payments else 1
+
+
+def _build_dossier_cmd(argv: list[str]) -> int:
+    if len(argv) < 1:
+        print("build-dossier: wajib <seed_domain> [peer1,peer2,...]")
+        return 2
+    if argv[0] in ("--help", "-h", "help"):
+        print(
+            "usage: build-dossier <seed_domain> [peer1,peer2,...]\n"
+            "  [--workflow cluster_max|pay_rail|single_seed] [--no-pay]\n"
+            "  [--no-auto-peers] [--manual-payments path] [--abuse-tickets path]\n"
+            "  [--headed-pay] [--pause-pay seconds]"
+        )
+        return 0
+    if argv[0].startswith("-") or "." not in argv[0]:
+        print(f"build-dossier: seed_domain tidak valid: {argv[0]!r}")
+        return 2
+    from app.dossier.io_helpers import load_abuse_tickets, load_manual_payments
+    from app.dossier.manual_evidence import collect_manual_payments, manual_payments_as_dicts
+    from app.dossier.peer_lookup import discover_peer_domains
+    from app.dossier.workflow import resolve_workflow
+    from app.submission.dossier_builder import build_dossier_package
+
+    seed = argv[0].strip()
+    peers: list[str] = []
+    if len(argv) >= 2 and not argv[1].startswith("-"):
+        peers = [p.strip() for p in argv[1].split(",") if p.strip()]
+    st = get_settings()
+    wf_key = _parse_opt(argv, "--workflow") or st.dossier_workflow_default
+    wf = resolve_workflow(wf_key)
+    print(f"Workflow: {wf.key} — {wf.title}")
+    if not wf.auto_peers:
+        peers = []
+    elif not peers and not _parse_flag(argv, "--no-auto-peers"):
+        peers = discover_peer_domains(seed)
+        if peers:
+            print(f"Auto peers from DB: {len(peers)} -> {', '.join(peers[:6])}{'...' if len(peers) > 6 else ''}")
+    manual: list[dict] | None = None
+    mp_path = _parse_opt(argv, "--manual-payments")
+    if mp_path:
+        manual = load_manual_payments(mp_path)
+    elif _parse_flag(argv, "--no-pay") or not wf.auto_pay:
+        manual = []
+    elif st.dossier_auto_collect_payments:
+        pay_res = collect_manual_payments(
+            seed,
+            headed=_parse_flag(argv, "--headed-pay") or None,
+            pause_on_register_seconds=(
+                float(_parse_opt(argv, "--pause-pay"))
+                if _parse_opt(argv, "--pause-pay")
+                else None
+            ),
+        )
+        manual = manual_payments_as_dicts(pay_res)
+        print(
+            f"PAY capture: logged_in={pay_res.logged_in} "
+            f"items={len(manual)} errors={pay_res.errors}"
+        )
+    abuse: list[dict] | None = None
+    at_path = _parse_opt(argv, "--abuse-tickets")
+    if at_path:
+        abuse = load_abuse_tickets(at_path)
+    art = build_dossier_package(
+        seed,
+        peer_domains=peers or None,
+        manual_payments=manual,
+        abuse_tickets=abuse,
+        team=st.hackathon_team_name,
+        contact=st.hackathon_submission_contact,
+        workflow_key=wf.key,
+        settings=st,
+    )
+    ready = art.capped_points >= 20
+    print(
+        f"Dossier built for {art.seed_domain}:\n"
+        f"  PDF: {art.pdf_path} ({art.pdf_size_bytes / 1024:.1f} KB)\n"
+        f"  Claims: {art.claims_path}\n"
+        f"  Points: {art.total_raw_points} (capped {art.capped_points})\n"
+        f"  AI used: {art.ai_used} (tokens={art.ai_tokens})\n"
+        f"  Status: {'SIAP SUBMIT (cap 20)' if ready else 'boleh submit — belum cap penuh'}"
+    )
+    return 0
+
+
+def _capture_aduan_cmd(argv: list[str]) -> int:
+    domain = _parse_opt(argv, "--domain")
+    email = _parse_opt(argv, "--email")
+    if not domain or not email:
+        print("capture-aduan: wajib --domain <host> --email <ketua@tim>")
+        return 2
+    from app.dossier.aduan_capture import capture_aduan_evidence
+
+    pause = float(_parse_opt(argv, "--wait") or "45")
+    out = _parse_opt(argv, "--out")
+    res = capture_aduan_evidence(
+        domain,
+        contact_email=email,
+        output_dir=out,
+        headed=not _parse_flag(argv, "--headless"),
+        pause_before_screenshot_seconds=pause,
+    )
+    print(json.dumps(res.to_api_payload(), indent=2, default=str))
+    return 0 if res.tickets else 1
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "create-admin":
         with get_session_factory()() as db:
@@ -206,11 +347,24 @@ def main(argv: list[str]) -> int:
         conc = int(argv[1]) if len(argv) == 2 else get_settings().worker_concurrency
         return _run_worker_cmd(max(1, conc))
 
+    if argv and argv[0] == "capture-payments":
+        return _capture_payments_cmd(argv[1:])
+
+    if len(argv) >= 1 and argv[0] == "build-dossier":
+        return _build_dossier_cmd(argv[1:])
+
+    if argv and argv[0] == "capture-aduan":
+        return _capture_aduan_cmd(argv[1:])
+
     print(
         "usage:\n"
         "  python -m app.cli create-admin <name>\n"
         "  python -m app.cli run-worker [N]\n"
-        "  python -m app.cli enqueue-discovery [limit]"
+        "  python -m app.cli enqueue-discovery [limit]\n"
+        "  python -m app.cli capture-payments --domain <host> [--headed] [--pause 45]\n"
+        "  python -m app.cli build-dossier <seed> [peers] [--workflow cluster_max|pay_rail|single_seed]\n"
+        "      [--no-pay] [--manual-payments path] [--abuse-tickets path]\n"
+        "  python -m app.cli capture-aduan --domain <host> --email <ketua@tim> [--headed]"
     )
     return 2
 

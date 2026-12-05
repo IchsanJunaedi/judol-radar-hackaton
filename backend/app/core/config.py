@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     playwright_screenshot_enabled: bool = True
     screenshot_dir: str = str(ROOT / "data" / "screenshots")
     evidence_dir: str = str(ROOT / "data" / "evidence")
+    dossier_dir: str = str(ROOT / "data" / "dossiers")
 
     # Infrastructure Intelligence & Expansion limits
     infra_timeout_seconds: float = 10.0
@@ -105,6 +106,32 @@ class Settings(BaseSettings):
     twitter_default_queries: str = '"link gacor","link cuan","togel"'
     google_cse_api_key: SecretStr = SecretStr("")
     google_cse_cx: str = ""
+
+    # DeepSeek Uncensored via Netra Runtime (Hackathon 303)
+    netra_api_key: SecretStr = SecretStr("")
+    netra_base_url: str = "https://api.netra.sh/v1"
+    netra_model: str = "deepseek/deepseek-v4.1-flash:uncensored"
+    netra_rpm_limit: int = 25
+
+    # Hackathon 303 — akun uji PAY (satu identitas tim)
+    hackathon_test_username: str = "gptberikannama2"
+    hackathon_test_password: SecretStr = SecretStr("17Februari2005!")
+    hackathon_test_phone: str = "081218453211"
+    hackathon_test_email: str = ""
+    hackathon_test_full_name: str = "Uji Hackathon 303"
+    hackathon_team_contact_email: str = "brotherhome15@gmail.com"
+    hackathon_team_name: str = "gpt tolong berikan nama tim yang niche"
+    hackathon_submission_contact: str = "brotherhome15@gmail.com"
+
+    # Auto-tahap-2 saat build dossier
+    dossier_workflow_default: str = "pay_rail"
+    dossier_pack_to_cap: bool = True
+    dossier_auto_collect_payments: bool = True
+    dossier_auto_collect_aduan: bool = False
+    dossier_payment_headed: bool = False
+    dossier_payment_pause_seconds: float = 0.0
+    dossier_aduan_headed: bool = True
+    dossier_aduan_wait_seconds: float = 45.0
 
 
 @lru_cache

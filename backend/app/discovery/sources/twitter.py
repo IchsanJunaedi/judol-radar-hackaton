@@ -29,6 +29,17 @@ _SKIP_X_HOSTS = frozenset(
 )
 
 
+class _ServiceDiscontinued(Exception):
+    """Hentikan seluruh pencarian jika layanan sudah ditutup permanen."""
+
+
+def _check_discontinued(response: httpx.Response) -> None:
+    if response.status_code == 410:
+        data, _ = safe_json(response)
+        if isinstance(data, dict) and data.get("code") == "service_discontinued":
+            raise _ServiceDiscontinued
+
+
 def _extract_external_urls(tweet: dict[str, Any]) -> list[str]:
     urls: list[str] = []
     seen: set[str] = set()
@@ -176,6 +187,7 @@ class TwitterApiIoSource(DiscoverySource):
             except httpx.HTTPError:
                 break
             if resp.status_code != 200:
+                _check_discontinued(resp)
                 break
             data, err = safe_json(resp)
             if err or not isinstance(data, dict):
@@ -255,6 +267,7 @@ class TwitterApiIoSource(DiscoverySource):
                     continue
 
                 if resp.status_code != 200:
+                    _check_discontinued(resp)
                     last_err_res = error_result_from_response(
                         source=self.name, method=self.method, response=resp, raw_ref=raw_ref
                     )
@@ -282,6 +295,16 @@ class TwitterApiIoSource(DiscoverySource):
                         records=records,
                         cap=cap,
                     )
+        except _ServiceDiscontinued:
+            return DiscoveryResult(
+                source=self.name,
+                method=self.method,
+                fetch_status=FetchStatus.HTTP_ERROR,
+                records=records,
+                fetched_at=now,
+                raw_ref=raw_ref,
+                error="twitterapi.io HTTP 410: service_discontinued",
+            )
         finally:
             if close_after:
                 client.close()

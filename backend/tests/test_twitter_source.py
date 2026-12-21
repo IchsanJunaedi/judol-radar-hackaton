@@ -114,3 +114,48 @@ def test_twitter_x_pulls_user_timeline_pagination_and_default_keywords():
     assert "https://page1.com/login" in targets
     assert "https://page2.com/daftar" in targets
     assert any(p.endswith("/last_tweets") and c == "c2" for p, c in calls)
+
+
+def test_discontinued_search_stops_remaining_keywords():
+    calls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req.url.params["query"])
+        return httpx.Response(410, json={"code": "service_discontinued", "message": "private"})
+
+    st = Settings(twitterapi_io_key="test_key", twitter_default_queries="one,two")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        res = TwitterApiIoSource(settings=st, client=client).discover()
+    assert calls == ["one"]
+    assert res.fetch_status == FetchStatus.HTTP_ERROR
+    assert res.error == "twitterapi.io HTTP 410: service_discontinued"
+
+
+def test_discontinued_timeline_keeps_partial_records_and_reports_failure():
+    paths = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        paths.append(req.url.path)
+        if req.url.path.endswith("/advanced_search"):
+            tweet = {"text": "https://example.org/post", "author": {"userName": "example"}}
+            return httpx.Response(200, json={"tweets": [tweet]})
+        return httpx.Response(410, json={"code": "service_discontinued"})
+
+    st = Settings(twitterapi_io_key="test_key", twitter_default_queries="one,two")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        res = TwitterApiIoSource(settings=st, client=client).discover()
+    assert res.fetch_status == FetchStatus.HTTP_ERROR
+    assert [r.raw_target for r in res.records] == ["https://example.org/post"]
+    assert paths == ["/twitter/tweet/advanced_search", "/twitter/user/last_tweets"]
+
+
+def test_other_gone_response_does_not_stop_remaining_keywords():
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.params["query"] == "one":
+            return httpx.Response(410, text="gone")
+        return httpx.Response(200, json={"tweets": [{"text": "https://example.org/post"}]})
+
+    st = Settings(twitterapi_io_key="test_key", twitter_default_queries="one,two")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        res = TwitterApiIoSource(settings=st, client=client).discover()
+    assert res.fetch_status == FetchStatus.OK
